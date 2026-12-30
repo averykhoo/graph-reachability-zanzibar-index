@@ -79,7 +79,7 @@ from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
                       InterruptedWrite, PathCountExceeded)
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay, unheard
 from zanzibar.graphindex.cascade_mark import BUMPED_KEY, _cascade_check_waived, kept_bumps
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
@@ -441,10 +441,10 @@ def test_what_changed_nothing_is_not_refused(world, monkeypatch):
         world.pr.reconcile('doc', 'nothing', '1')
     world.s.commit()
     wm = _revoke(world, cap=0)
-    def busy(rows):
-        raise RuntimeError('busy')
+    def busy(self):
+        raise RuntimeError('busy')                  # before anything is taken
     with monkeypatch.context() as patch, pytest.raises(RuntimeError, match='busy'):
-        patch.setattr(world.pr, '_map_deltas_to_keys', busy)
+        patch.setattr(overlay.Overlay, 'hear', busy)
         world.pr.run_cascade(wm)
     with pytest.raises(CascadeNotRun):                  # still owed, and can still be run
         world.s.commit()
@@ -553,8 +553,12 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
         assert world.answers() == AFTER, f'committed a wrong index, cut at line {at}'
         ended['right'] += 1
         _restore(world)
-    # both happen: before the first write a cut costs nothing, after it a rollback
-    assert ended['refused'] > 20 // step and ended['right'] > 16 // step, ended
+    # both happen: before anything is changed or taken a cut costs nothing, after it a rollback
+    assert ended['refused'] > 20 // step, ended
+    if not call.startswith('run_cascade'):
+        assert ended['right'] > 16 // step, ended
+    else:           # a cascade takes what is unheard before it writes: little code comes first
+        assert ended['right'] > 0 or files == 'blocks' or world.server, ended
     world.audit()                                       # after all those rounds
 
 
@@ -1039,8 +1043,10 @@ def test_a_refusal_in_the_block_writer_is_kept(world):
 
 
 def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
-    """Sabotage, permanent: the same steps when no change of a row is counted."""
+    """Sabotage, permanent: the same steps when neither a change of a row is counted nor a
+    taking of the unheard changes. Either one alone still refuses them."""
     monkeypatch.setattr(overlay.Overlay, '_changing', lambda self: None)
+    monkeypatch.setattr(unheard, 'drained', lambda session: 0)
     _refused_in_blocks(world)
     want = _oracle(BLOCKS_DSL, [t for t in BLOCKS_BASE if t != EXEMPT], BLOCKS_RELATIONS)
     assert not want['z'] and world.answers()['z']               # STALE ALLOW
@@ -1048,7 +1054,7 @@ def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
 
 #: methods that change the containers because they have written, or given up, what waits
 _AFTER_SENDING = {'__init__', 'send', '_send_edges', '_send_records', '_send_nodes',
-                  '_insert_edges', '_send_flips', 'forget', 'drop', 'deaf'}
+                  '_insert_edges', '_send_flips', 'forget', 'drop'}
 
 
 def _uncounted(source):
@@ -1122,5 +1128,10 @@ def test_a_savepoint_rolled_back_inside_an_open_call_refuses(world):
 
 def test_sabotage_an_open_call_that_is_not_told_commits_wrong_answers(world, monkeypatch):
     monkeypatch.setattr(core, 'refuse_open', lambda session: None)
+    # as the unheard set keeps what a rolled back savepoint wrote, the second cascade would
+    # trip over the call's stale node objects first (ObjectDeletedError)
+    real = unheard.add
+    monkeypatch.setattr(unheard, 'add', lambda session, *a: None
+                        if session.in_nested_transaction() else real(session, *a))
     _savepoint_inside_an_open_call(world)
     assert world.answers() != AFTER

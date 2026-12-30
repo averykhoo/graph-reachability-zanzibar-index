@@ -57,7 +57,8 @@ operands change.
 
 Every change the closure makes is recorded as a row in an outbox table: "this subject
 gained (or lost) a path to this object's relation". After each write to the index, and in
-the same transaction, a component called the **delta processor** reads those rows and, for
+the same transaction, a component called the **delta processor** takes the same changes, which
+it keeps in memory, and, for
 each derived relation they could affect, recomputes membership for the subjects and
 objects involved, from the current state of the operands. It then stores the result:
 
@@ -164,9 +165,9 @@ highest layer it reads:
 :alt: Three layers. Layer 0 is the closure, with the internal relations doc:1#viewer.0, doc:1#viewer.1 and doc:1#commenter.0. Layer 1 is doc:1#viewer, computed as viewer.0 but not viewer.1. Layer 2 is doc:1#commenter, computed as viewer and commenter.0.
 ```
 
-After a write, the delta processor works in rounds. Each round reads the outbox rows that
-the previous step added, recomputes the derived relations they touch, lowest layer first,
-and writes the result as derived edges and residue rows, which add outbox rows of their
+After a write, the delta processor works in rounds. Each round takes the changes that
+the previous step made, recomputes the derived relations they touch, lowest layer first,
+and writes the result as derived edges and residue rows, which are changes of their
 own. So a derived relation is always computed from layers that are already final, and a
 change climbs the layers one round at a time until a round finds nothing to do. Here is
 the write that bans alice, with alice already a viewer and verified:

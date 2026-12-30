@@ -135,9 +135,8 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
             f'session of its own (REPEATABLE READ on PostgreSQL): read '
             f'outbox_watermark(session, {store_id!r}), then every pair of '
             f'zanzibar.graphindex.stored_pairs(session, {store_id!r}), end that session, then '
-            f'follow the outbox from that position. (For DeltaProcessor.run_cascade, pass the '
-            f'watermark read before the first write of this transaction; to derive everything '
-            f'again, call backfill().)')
+            f'follow the outbox from that position. (DeltaProcessor.run_cascade does not '
+            f'read the outbox; to derive everything again, call backfill().)')
 
     def __reduce__(self):
         return type(self), (self.store_id, self.after_id, self.built_at)

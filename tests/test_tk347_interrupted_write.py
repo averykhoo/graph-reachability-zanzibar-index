@@ -983,7 +983,8 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
 # the same statement reads the cursor, so the row is not reloaded after the write's commit. Since
 # TK-372 step S9 the store keeps its pairs as sets, which take more statements (27 and 24 on rows).
 # One less on SQLite since TK-403: two nodes of one piece are inserted together, as PostgreSQL did.
-STATEMENTS = {'sqlite': 47, 'postgresql': 45}
+# One less on both since TK-404: the newest outbox id is no longer read before the cascade.
+STATEMENTS = {'sqlite': 46, 'postgresql': 44}
 
 
 def test_every_public_store_method_settles_first():

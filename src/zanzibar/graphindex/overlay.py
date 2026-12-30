@@ -41,17 +41,16 @@ from sqlmodel import Session
 
 from zanzibar._interrupt import poison
 
-from . import core, pairwrites, residuesets
+from . import core, pairwrites, residuesets, unheard
 from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
                          note_residue_writes, watches_residues)
 from .models import DeltaOutbox, IndexEntity, Node, Residue
-from .outbox import _outbox_chunk, outbox_watermark
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
 #: Four times as many may be held that were only read.
 PAIRS_IN_MEMORY = 50_000
 
-#: ``Overlay.hear`` gives the flips in chunks of at most this many, and of the pair bound.
+#: ``Overlay.hear`` gives the changes in chunks of at most this many, and of the pair bound.
 OUTBOX_ROWS_AT_A_TIME = 5_000
 
 NodeKey = tuple[str, str, str, str]              # (predicate, type, name, wildcard)
@@ -149,7 +148,6 @@ def _before_statement(state: Any) -> None:
             m.send()
             if not state.is_select:
                 m.forget()
-                m.mark = None                    # it can have written outbox rows of its own
 
 
 def _before_commit(session: Session) -> None:
@@ -161,9 +159,10 @@ def _before_commit(session: Session) -> None:
 
 
 @contextmanager
-def write_call(session: Session, store_id: str) -> Iterator[Overlay]:
+def write_call(session: Session, store_id: str, *, hears: bool = True) -> Iterator[Overlay]:
     """The overlay of one write call, sent when the ``with`` block ends. The
-    caller holds the store lock and has asked ``opened`` first."""
+    caller holds the store lock and has asked ``opened`` first. ``hears``: its flips are
+    kept for a cascade (``unheard``)."""
     if session.new or session.dirty or session.deleted:
         session.flush()                          # what is read below must see these rows
     if _LISTENS not in session.info:
@@ -171,6 +170,7 @@ def write_call(session: Session, store_id: str) -> Iterator[Overlay]:
         event.listen(session, 'before_commit', _before_commit, insert=True)
         session.info[_LISTENS] = True
     m = Overlay(session, store_id)
+    m.hears = hears
     overlays = session.info.setdefault(_OVERLAYS, {})
     overlays[store_id] = m
     try:
@@ -241,10 +241,8 @@ class Overlay:
         self.alike: set[int] = set()
         # -- outbox --
         self.flips: list[tuple[int, int, bool]] = []
-        self.heard = 0                                   # flips the cascade has seen
-        self.heard_id: int | None = None                 # outbox id it has seen; None: no cascade
-        self.mark: int | None = None                     # ``watermark`` before the first flip
-        self.unheard_rows = False                        # rows above ``heard_id`` may exist
+        self.fed = 0                                     # flips given to ``unheard``
+        self.hears = True                                # a cascade can ask for them
         # -- state --
         self.torn = False                                # cut off inside one change of memory
         self.partial = False                             # an edge is not finished
@@ -1031,65 +1029,42 @@ class Overlay:
         return self.names_dead[object_node_id]
 
     # ------------------------------------------------------------------ #
-    # The flips the cascade reads
+    # The flips the cascade hears
     # ------------------------------------------------------------------ #
 
+    def _named(self, node_id: int) -> tuple[str, str, str]:
+        """``(predicate, type, name)`` of a node whose key was read."""
+        name = self.names[node_id]
+        if name is None:
+            if node_id in self.killed:
+                raise InvariantViolation(f'an outbox row has lost the name of node {node_id}')
+            return ('', '', '')                          # a damaged store: an edge without a node
+        return name[:3]
+
     def _flip(self, s: int, o: int, added: bool) -> Flip:
-        nothing = ('', '', '', '')                       # a damaged store: an edge without a node
-        for i in (s, o):
-            if self.names[i] is None and i in self.killed:
-                raise InvariantViolation(f'an outbox row has lost the name of node {i}')
-        sp, st, sn, _ = self.names[s] or nothing
-        op, ot, on, _ = self.names[o] or nothing
-        return Flip('ADDED' if added else 'REMOVED', s, o, sp, st, sn, op, ot, on)
+        return Flip('ADDED' if added else 'REMOVED', s, o, *self._named(s), *self._named(o))
 
-    def watermark(self) -> int:
-        """The outbox cursor before the next flip of this call."""
-        if self.flips:
-            self.send()
-        with self.ours():
-            self.mark = outbox_watermark(self.session, self.store_id)
-        return self.mark
+    def _feed(self) -> None:
+        """Give ``unheard`` the flips it has not got, under the names the nodes have now:
+        before one of them is deleted."""
+        new = self.flips[self.fed:]
+        if new and self.hears:
+            self.know(i for s, o, _ in new for i in (s, o))
+            unheard.add(self.session, self.store_id, new, self._named)
+        self.fed = len(self.flips)
 
-    def deaf(self) -> None:
-        """The cascade is over."""
-        self.heard, self.heard_id = 0, None
-        self.mark = None
-
-    def listen(self, start: int) -> None:
-        """The cascade begins: ``hear`` gives everything after outbox id ``start``."""
-        self.unheard_rows = self.mark != start
-        self.heard, self.heard_id = 0, start
-
-    def hear(self) -> Iterator[list[Any]]:
-        """The flips since the last ``hear``, a chunk at a time: the ones that wait here, then
-        rows of the outbox. This call fixes which flips they are; the loop may send and, between
-        two chunks of rows, forget. No more than one chunk is made or read at a time (TK-383)."""
-        new = self.flips[self.heard:]
-        self.heard = len(self.flips)
-        after = head = 0
-        if self.unheard_rows:
-            after = head = cast(int, self.heard_id)
-            with self.ours():
-                head = max(head, outbox_watermark(self.session, self.store_id))
-            self.heard_id, self.unheard_rows = head, False
-        # now, and nothing below forgets before the last of them: a node may be deleted later
-        self.know(i for s, o, _ in new for i in (s, o))
-        return self._chunks(new, after, head)
-
-    def _chunks(self, new: list[tuple[int, int, bool]], after: int,
-                head: int) -> Iterator[list[Any]]:
+    def hear(self) -> Iterator[list[unheard.Heard]]:
+        """What changed in this transaction and was not heard, a chunk at a time. This call
+        fixes what that is; the loop over it may send and, between two chunks, forget. No
+        more than one chunk is made at a time (TK-383)."""
+        self._feed()
         size = max(1, min(OUTBOX_ROWS_AT_A_TIME, self.bound))
-        for i in range(0, len(new), size):
-            yield [self._flip(*f) for f in new[i:i + size]]
-        while after < head:
+        return self._chunks(unheard.drain(self.session, self.store_id, size))
+
+    def _chunks(self, chunks: Iterator[list[unheard.Heard]]) -> Iterator[list[unheard.Heard]]:
+        for chunk in chunks:
             self.breathe()
-            with self.ours():
-                rows = _outbox_chunk(self.session, self.store_id, after, head, size)
-            if not rows:
-                return
-            after = rows[-1].id
-            yield rows
+            yield chunk
 
     # ------------------------------------------------------------------ #
     # Sending
@@ -1117,11 +1092,13 @@ class Overlay:
         with self.ours():
             # An outbox row names its two nodes: read before one of them is deleted below.
             self.know(i for s, o, _ in self.flips for i in (s, o))
+            self._feed()                # whatever becomes of the rows: a cascade hears them
             self._send_edges()
             self._send_records()
             self._send_nodes()
             self._insert_edges()
             self._send_flips()
+            self.fed = 0
         self.torn = False
         self.made.clear()                                # they have rows of their own now
         self.recorder.clear()
@@ -1256,20 +1233,8 @@ class Overlay:
             self.dead_keys.clear()
 
     def _send_flips(self) -> None:
-        def put(flips: list[tuple[int, int, bool]]) -> None:
-            core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
-                             [(self.store_id, *self._flip(*f)) for f in flips])
-        if self.heard_id is None:
-            put(self.flips)
-            if self.flips:
-                self.mark = None
-        else:                                            # a cascade reads on from where it was
-            put(self.flips[:self.heard])
-            if self.heard:
-                self.heard_id = outbox_watermark(self.session, self.store_id)
-            put(self.flips[self.heard:])
-            self.unheard_rows = self.unheard_rows or len(self.flips) > self.heard
-            self.heard = 0
+        core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
+                         [(self.store_id, *self._flip(*f)) for f in self.flips])
         self.flips.clear()
 
     def forget(self) -> None:

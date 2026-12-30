@@ -19,6 +19,11 @@ your tuples.** The tables of 0.1.x are left as they are.
    `zanzibar_delta_outbox_v2`.
 3. Start.
 
+If you drive the graph index yourself:
+{py:meth}`zanzibar.graphindex.DeltaProcessor.run_cascade` no longer reads the delta outbox. Its
+argument is optional and ignored, and it brings up to date only what this transaction wrote; use
+`backfill` for anything committed earlier without a cascade.
+
 To go back, install the old version and run {py:func}`zanzibar.store.rebuild_index` for each store
 before any old process serves, or a revoked grant can stay allowed. To upgrade again after that,
 run `rebuild_index` for each store first (`build_index` for a store first built after going back).

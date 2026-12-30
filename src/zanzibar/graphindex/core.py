@@ -953,6 +953,9 @@ class ReachabilityIndex:
         #: ``WildcardIndex`` over this index; other writes into them are refused (TK-388).
         #: ``None``: no facade here, ``_derived_of_store`` asks the session.
         self.derived_families: frozenset[tuple[str, str]] | None = None
+        #: False: the schema has no derived relation, so no cascade will ask what a write
+        #: changed and none of it is kept. ``None`` (a bare index) counts as True.
+        self.cascade_hears: bool | None = None
         # TK112 (2026-10-03b): the fan-out cap is a SYNC-ADMISSION bound. The async apply
         # step and the non-bulk ``build_index`` replay rows that are already committed
         # truth, so they open this window and an over-cap edge is materialised with a
@@ -1014,10 +1017,12 @@ class ReachabilityIndex:
         ``run_cascade`` open one around all they do."""
         m = opened(self.session, self.store_id)
         if m is not None:
+            m.hears = m.hears or self.cascade_hears is not False
             yield m
             return
         self._lock_store()                      # before the first read
-        with write_call(self.session, self.store_id) as m:
+        with write_call(self.session, self.store_id,
+                        hears=self.cascade_hears is not False) as m:
             yield m
 
     def _load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:

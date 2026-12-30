@@ -1,7 +1,7 @@
 """
 DeltaProcessor: stratified IVM for derived (boolean) relations.
 
-The processor consumes the closure's own outbox stream and maintains, per derived
+The processor consumes the closure's flips (``unheard.py``) and maintains, per derived
 relation, (a) materialised derived edges for concretely-supported members and (b) a
 per-object ``Residue`` symbolic record ``(stars, neg)``. Deltas are invalidation
 signals, never state transfers: every reconcile recomputes membership from committed
@@ -35,6 +35,7 @@ from sqlmodel import select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import refusing_after_a_change
+from zanzibar.schema.errors import InterruptedWrite
 from zanzibar.schema import (CompiledBooleans, DerivedFamily, LeafFamily)
 from zanzibar.schema.boolean import _tarjan_sccs
 
@@ -45,7 +46,7 @@ from .cascade_mark import kept_bumps as _kept_bumps
 from .core import persisted_id
 from .invariants import (InvariantViolation, PARANOIA_FIXPOINT,
                          paranoia_at_least, paranoia_level)
-from . import core, pairreads
+from . import core, pairreads, unheard
 from .models import Node
 from .overlay import Overlay, Record, UndeclaredRead, opened, rows_changed
 from .wildcard import WildcardIndex
@@ -59,7 +60,7 @@ Scope = set[SubjectKey] | None
 class SettlePass(NamedTuple):
     """What ``_run_cascade``'s terminal fixpoint assertion looked at and concluded.
 
-    ``keys`` are the derived keys still reachable from undrained outbox rows after the
+    ``keys`` are the derived keys still reachable from unheard flips after the
     budgeted rounds; ``changed`` is the subset whose reconcile was NOT a fixpoint, which
     is the genuine-staleness signal the cascade raises on. A cascade that drained
     cleanly records None, not an empty pass."""
@@ -528,12 +529,14 @@ class _SetContext(_EvalContext):
 
 def _refused_if_cut(method):
     """An exception out of ``method`` after it changed something refuses the session's commit
-    until a rollback: running it again would not finish the work (TK-357)."""
+    until a rollback: running it again would not finish the work (TK-357). Taking the unheard
+    changes is such a change: a second run would not hear them."""
     @functools.wraps(method)
     def wrapper(self, *args, **kwargs):
-        start = rows_changed(self.session)
-        with refusing_after_a_change(self.session, f'DeltaProcessor.{method.__name__}',
-                                     lambda: rows_changed(self.session) != start):
+        start = rows_changed(self.session), unheard.drained(self.session)
+        with refusing_after_a_change(
+                self.session, f'DeltaProcessor.{method.__name__}',
+                lambda: (rows_changed(self.session), unheard.drained(self.session)) != start):
             return method(self, *args, **kwargs)
     return wrapper
 
@@ -542,8 +545,8 @@ class DeltaProcessor:
     """Maintains a ``WildcardIndex``'s derived (``and`` / ``but not``) relations.
 
     The graph index stores the leaf relations a write touches; every boolean relation is
-    derived from them, and this processor keeps it current by reading the index's outbox
-    and re-deriving what changed. Build one per index as
+    derived from them, and this processor keeps it current by re-deriving what the writes of
+    the transaction changed. Build one per index as
     ``DeltaProcessor(widx, ruleset.compiled)`` and pass it as ``proc`` when you drive the
     apply step yourself; a ``Store`` builds and runs its own, so most programs never touch
     it. A pure-union schema (no ``and`` / ``but not``) needs none."""
@@ -553,6 +556,8 @@ class DeltaProcessor:
         _check_change_tables(compiled, widx._declared_keys())
         self.widx = widx
         self.idx = widx.idx
+        if compiled.plans:                  # what is written from here on is kept for it
+            widx.idx.cascade_hears = True
         self.session = widx.idx.session
         self.store_id = widx.idx.store_id
         self.compiled = compiled
@@ -1689,15 +1694,17 @@ class DeltaProcessor:
 
     @own_autoflush(lambda self: self.session)
     @_refused_if_cut
-    def run_cascade(self, txn_start_watermark: int) -> None:
-        """The in-transaction cascade: per stratum round, map the frontier's
-        deltas (plus pending residue bumps) to keys, reconcile each, advance.
+    def run_cascade(self, txn_start_watermark: int | None = None) -> None:
+        """The in-transaction cascade: per stratum round, map what changed (plus pending
+        residue bumps) to keys, reconcile each, advance.
 
         Call it in the SAME transaction as the graph writes on a boolean schema, before
-        committing, with ``txn_start_watermark`` the ``outbox_watermark(session,
-        store_id)`` read before the first write. A transaction that wrote without
-        running it refuses to commit with ``CascadeNotRun``. ``zanzibar.store.Store``
-        does all of this for you."""
+        committing. It hears every change this transaction has written through this
+        ``Session`` that no earlier cascade heard, from memory and not from the outbox;
+        ``txn_start_watermark`` is accepted and ignored. Changes another transaction
+        committed without a cascade are not heard: ``backfill`` repairs those. A
+        transaction that wrote without running it refuses to commit with
+        ``CascadeNotRun``. ``zanzibar.store.Store`` does all of this for you."""
         # Implementation notes (moved out of the docstring, TK169):
         # A wrapper around ``_run_cascade``; both scopes are reentrant and both
         # close before the caller commits, so the paranoia checker reads true state.
@@ -1730,7 +1737,8 @@ class DeltaProcessor:
         self._tier_union = set() if paranoia_at_least(
             paranoia_level(self.session, self.store_id), PARANOIA_FIXPOINT) else None
         with self.idx._write_call() as m, self._stored_cache_scope():
-            m.listen(txn_start_watermark)
+            if m.partial:               # a change under the open call was cut off or undone
+                raise InterruptedWrite('a graph index write call that a cascade was run in')
             for key, scope in _kept_bumps(self.session, self.store_id).items():
                 self._schedule(self._bumped, key, scope)
             try:
@@ -1738,7 +1746,6 @@ class DeltaProcessor:
                 self._run_cascade(m)
             finally:
                 self._covered = None
-                m.deaf()
         self._check_cascade_fixpoint()
         # TK3: the debt is paid only on a NORMAL return -- a cascade (or fixpoint tier)
         # that raised leaves the store's cascade-owed mark armed, so the commit refuses.

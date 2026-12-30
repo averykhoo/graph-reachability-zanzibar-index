@@ -101,7 +101,7 @@ def test_write_is_atomic_across_both_halves(session, load_fga_schema):
     before = _full_state(session, 'cs', cs.widx)
     before_cursor = cs.cursor.applied_log_id
 
-    def boom(wm):
+    def boom(wm=None):
         raise RuntimeError('injected index-half failure')
 
     original = cs.proc.run_cascade

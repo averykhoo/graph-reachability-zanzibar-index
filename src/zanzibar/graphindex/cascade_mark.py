@@ -31,9 +31,8 @@ flips the flag -- a hand-flipped derived write bypasses derived-relation exclusi
 waiver ``_cascade_check_waived``, census-pinned.
 
 What it does NOT prove (the bound). It shows that a cascade was CALLED after the last
-unpaired write in the transaction, not that it was called correctly: a cascade run with a
-watermark that is too high (so it skips rows) clears the mark, as does a cascade run
-through any processor on the same session and store id. It never reads the outbox. It
+unpaired write in the transaction, not that it was called correctly: a cascade run through
+any processor on the same session and store id clears the mark. It never reads the outbox. It
 cannot see writes made through a bare ``ReachabilityIndex`` (which is schema-blind), a
 ``Session`` shared across threads (against the one-Session-per-thread rule, the threads
 then share one mark), or a commit or a savepoint issued on the raw ``Connection`` rather
@@ -77,8 +76,7 @@ class CascadeNotRun(ZanzibarError, RuntimeError):
 
     Committing would leave the derived relations stale, so the graph index would disagree
     with the set engine. The transaction is still open when this is raised: roll it back,
-    or call ``run_cascade(wm)`` (with ``wm`` the ``outbox_watermark`` read before the
-    first write) and commit again. After a cascade that raised part way only the rollback is
+    or call ``run_cascade()`` and commit again. After a cascade that raised part way only the rollback is
     left (``InterruptedWrite``). ``zanzibar.Store`` does both for you."""
 
     def __init__(self, message: str, *, store_ids: tuple[str, ...] = ()):
@@ -241,10 +239,10 @@ def _before_commit(session: Session) -> None:
         f'(and / but not) relations, but no DeltaProcessor.run_cascade ran in this '
         f'transaction after that write, so committing it would leave the derived '
         f'relations stale and the graph index would disagree with the set engine. The '
-        f'transaction is still open. Either roll it back, or call proc.run_cascade(wm) '
-        f'in this transaction (wm = outbox_watermark(session, store_id), read BEFORE the '
-        f'first write) and commit again (if a cascade already raised in this transaction, only '
-        f'the rollback is left); or write through zanzibar.Store, which does both.',
+        f'transaction is still open. Either roll it back, or call proc.run_cascade() '
+        f'in this transaction and commit again (if a cascade already raised in this '
+        f'transaction, only the rollback is left); or write through zanzibar.Store, which '
+        f'does both.',
         store_ids=stores)
 
 

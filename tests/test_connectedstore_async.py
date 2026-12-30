@@ -81,7 +81,7 @@ def test_catch_up_is_exactly_once_across_crashes(session):
     calls = {'n': 0}
     original = cs.proc.run_cascade
 
-    def flaky(wm):
+    def flaky(wm=None):
         calls['n'] += 1
         if calls['n'] == 2:
             raise RuntimeError('injected worker crash')

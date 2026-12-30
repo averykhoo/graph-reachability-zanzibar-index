@@ -689,6 +689,7 @@ UNDECORATED = {
         'the mark around a call that is decorated': 'run_marked run_owned'},
     '_interrupt.Mark': {MEMORY: '__init__'},
     'graphindex.cascade_mark': {MEMORY: 'clear keep_bumps kept_bumps owed_stores'},
+    'graphindex.unheard': {MEMORY: 'add drain drained waiting'},
     'graphindex.bulk_build.PairSetRows': {MEMORY: '__init__', LOAD: 'write finish'},
     'graphindex.checkreads': {READS: 'any_pair derived'},
     'graphindex.core': {

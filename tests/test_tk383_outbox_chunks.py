@@ -1,4 +1,4 @@
-"""The cascade reads its own flips back a chunk at a time, as plain rows (TK-383,
+"""The cascade hears what changed a chunk at a time, as plain rows (TK-383,
 ``graphindex/overlay.py::Overlay.hear``): the rows and the outbox are the same whatever the chunk,
 no chunk is longer than asked, and every flip of the write is mapped.
 """
@@ -16,8 +16,7 @@ from tests import test_tk349_ordered_solve as worlds
 from tests.cascade_world import World
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.oracle import Oracle, OracleTuple
-from zanzibar.graphindex import overlay
-from zanzibar.graphindex.models import DeltaOutbox
+from zanzibar.graphindex import overlay, unheard
 from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, build_index, save_schema
@@ -144,7 +143,8 @@ type page
 
 def _join(monkeypatch, *, chunk):
     """One person joins a group that 40 pages are granted to, through ``Store`` (so that the
-    flips of the raw write are heard from memory) and through ``World`` (from the outbox).
+    cascade runs inside the apply step) and through ``World`` (a call for each edge, then the
+    cascade).
     ``(chunk lengths, the classes of what was mapped, mapped subjects, outbox rows)`` of each."""
     monkeypatch.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', chunk)
     out = []
@@ -165,7 +165,7 @@ def _join(monkeypatch, *, chunk):
             def spy(self, rows, lengths=lengths, kinds=kinds, subjects=subjects):
                 lengths.append(len(rows))
                 kinds.update(type(r) for r in rows)
-                subjects.extend((r.action, r.subject_name, r.object_type, r.object_name,
+                subjects.extend((r.subject_name, r.object_type, r.object_name,
                                  r.object_predicate) for r in rows)
                 return real(self, rows)
 
@@ -196,28 +196,28 @@ def test_no_chunk_is_longer_than_asked_and_every_flip_is_mapped(monkeypatch):
         names overwrite "everyone" in the merge          ..._are_merged: p0 is {b}, not None; no
                                                         history of this module showed it
         ORM objects read back                            here: DeltaOutbox among the types
+
+    The last five are of the read back from the outbox, which the unheard set replaced
+    (2026-12-30).
     """
     for lengths, kinds, subjects, new in _join(monkeypatch, chunk=7):
         assert sum(new.values()) > 100                       # the write is longer than a chunk
         assert max(lengths) <= 7, max(lengths)
-        assert DeltaOutbox not in kinds, kinds               # plain rows, no ORM objects
-        mapped = sorted((action, name, o_type, o_name, o_pred)
-                        for action, name, o_type, o_name, o_pred in subjects)
-        flipped = sorted((r[0], r[2], r[4], r[5], r[6]) for r in new.elements())
+        assert kinds == {unheard.Heard}, kinds               # plain rows, no ORM objects
+        mapped = sorted(subjects)
+        flipped = sorted({(r[2], r[4], r[5], r[6]) for r in new.elements()})
         assert mapped == flipped
 
 def test_what_is_heard_is_fixed_by_the_call_and_not_by_the_loop(monkeypatch):
-    """Rows sent between ``hear`` and the loop over it, or during the loop, are the next
-    ``hear``'s: the outbox range of one call has both ends."""
+    """Changes sent between ``hear`` and the loop over it, or during the loop, are the next
+    ``hear``'s."""
     monkeypatch.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', 2)
     with closing(World(cw._memory_engine(None), JOIN, store_id='h', paranoia='off')) as w:
         add = w.widx.add_tuple
         with w.widx.idx._write_call() as m:
-            start = m.watermark()
             for i in range(5):
                 add('...', 'user', f'a{i}', 'member', 'group', 'g')
             m.send()
-            m.listen(start)
             first = m.hear()
             add('...', 'user', 'b', 'member', 'group', 'g')
             m.send()
@@ -228,10 +228,9 @@ def test_what_is_heard_is_fixed_by_the_call_and_not_by_the_loop(monkeypatch):
                     add('...', 'user', 'c', 'member', 'group', 'g')
                     m.send()
             later = [r.subject_name for rows in m.hear() for r in rows]
-            m.deaf()
         w.session.rollback()
-    assert heard == [f'a{i}' for i in range(5)]
-    assert later == ['b', 'c']
+    assert sorted(heard) == [f'a{i}' for i in range(5)]
+    assert sorted(later) == ['b', 'c']
 
 def test_the_maps_of_the_chunks_are_merged(monkeypatch):
     """Everyone wins over names in either order, names are unioned, and two keys with one union

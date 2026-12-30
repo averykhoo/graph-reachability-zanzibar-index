@@ -239,10 +239,6 @@ def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
         # over before the CALLER commits (advance_index never commits; exactly-once is the
         # caller's, §2.6).
         with widx.idx._write_call() as m:
-            # The cascade replays the flips these applies make, so the watermark must be captured
-            # BEFORE the apply loop. Only the delta processor consumes it -- pure-union stores
-            # (proc is None) never cascade, so skip the SELECT entirely for them.
-            wm = m.watermark() if proc is not None else None
             routed = []
             for row in rows:
                 try:
@@ -260,7 +256,7 @@ def advance_index(session: Session, cursor: IndexCursor, widx: WildcardIndex,
                     _attach_failing_row(e, row)    # TK123 item 13
                     raise
             if proc is not None:
-                proc.run_cascade(cast(int, wm))     # wm is set whenever proc is
+                proc.run_cascade()
         # ZT-P1-5: advance to the CONTIGUOUS head, never blindly to ``rows[-1].id``. The
         # rows above are a contiguous prefix of what this session could SEE, which is not
         # the same as a contiguous prefix of the LOG. On a real MVCC server the two come
