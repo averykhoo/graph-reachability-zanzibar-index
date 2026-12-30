@@ -1421,3 +1421,4 @@
 {"at": "2026-12-29T19:20:53+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "register.retire", "id": "RISK-33", "path": "docs/invariants.md", "fields": ["retired"], "mechanical": false}
 {"at": "2026-12-30T00:11:07+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "comment", "id": "TK-403", "path": "tasks/TK-403-graph-index-a-grant-of-a-big-project-takes-over.md", "fields": ["updated", "body"], "mechanical": false}
 {"at": "2026-12-30T02:14:40+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "comment", "id": "TK-404", "path": "tasks/TK-404-graph-index-the-change-log-outbox-is-off-by.md", "fields": ["updated", "body"], "mechanical": false}
+{"at": "2026-12-30T03:14:04+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "comment", "id": "TK-403", "path": "tasks/TK-403-graph-index-a-grant-of-a-big-project-takes-over.md", "fields": ["updated", "body"], "mechanical": false}
