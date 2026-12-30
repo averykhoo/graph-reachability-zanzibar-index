@@ -196,3 +196,37 @@ cant compute fast enough to get tests passed (or maybe it's io)". Recorded in DE
   modules) per commit. Let `gate status` accept a green CI run for the exact commit as the receipt. Word
   the push rule as "gate before the default branch moves", with pushes to work branches free. Record CPU
   and wall time per gate run, so "slow machine" can be told apart from "slow disk" and from "busy box".
+
+## 2026-12-30: lessons on checks that fool you, for the kit's sabotage runbook
+
+Raised by: owner, 2026-12-30 (session 2026-12-26a, claude-code writing it down).
+
+Owner, verbatim: "Stories of mistakes - any examples? Maybe I could put them somewhere". On the proposal
+to add the general ones here: "Okay".
+
+Each of these happened in this repo to a check that was green and trusted. None is specific to this
+project. The kit's `docs/runbooks/sabotage.md` already has "a guard must not pass by finding nothing"; the
+traps below are not in it. Suggestion: add them to its § Traps, or as a short page "how checks fool you"
+beside it. The full catalogue is the table at the top of `docs/sabotage-procedure.md`.
+
+- **Vary the input for real, and prove that it varied.** A sweep over six random seeds set an environment
+  variable the test library never reads, so it ran one seed six times. Print the seed from inside the run,
+  and refuse a setting that nothing reads.
+- **Count what was exercised, not what was run.** A random test for `and` / `but not` rules on one engine
+  rejected every such rule for that engine, so it never tested one, and was green all its life. Another
+  could skip every step of a run. Assert a minimum number of interesting cases inside the test.
+- **A missing dependency must stop the run, not shrink it.** With one optional package absent, half the
+  comparison matrix disappeared and the rest passed. Refuse to start instead.
+- **A check must not read its answer from the thing it checks.** An audit recomputed results from the same
+  derived table as the code under test, so it agreed with the bug through two real access errors. At least
+  one referee has to share no code and no derived data with its subject.
+- **Compare everything that can differ.** Two states were compared as sets, so a difference in how often an
+  item occurred could not show. Say in the check's name or docstring what it does not compare.
+- **An exit code and a log that disagree are two runs, until shown otherwise.** Two test runs wrote to one
+  fixed log path, so the pass of one was read beside the failures of the other. Use a fresh log file per
+  run, and never read a status through a pipe.
+- **A number in prose is wrong within weeks.** A test count in `CLAUDE.md` was soon hundreds too low. Keep
+  such a figure in one generated block that a check compares with the live value, and point to it.
+- **A comment that justifies a guard can be about the wrong system.** An isolation-level check accepted a
+  setting because of how another database behaves, one this project does not support; on the supported one
+  it let through access it should have refused. Test the reason on the system in use.

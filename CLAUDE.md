@@ -1,10 +1,12 @@
 # CLAUDE.md — graph-reachability-zanzibar-index
 
-Zanzibar-style relationship/permission indexing. Two evaluation backends with **identical
-semantics but opposite cost models** (a memoization spectrum), pinned together by a shared
-independent reference oracle. Both backends support boolean operators (`and` / `but not`):
-the set engine natively, the graph index via derived predicates maintained by a stratified
-IVM delta processor.
+Zanzibar-style relationship/permission indexing. Three evaluation engines with **identical
+semantics but different cost models**, pinned together by a shared independent reference oracle:
+the **graph index** (every permission materialized, constant-time reads), the **set engine**
+(only the tuples, computed in memory on each read) and the **bitmap engine** (`BitmapStore`,
+roaring bitmaps in the database; new in 0.1.4, not modelled in Lean). All three support `and` /
+`but not`; the graph index does so via derived predicates that a stratified delta processor
+maintains. "Both backends" below means the graph index and the set engine.
 
 This file is auto-loaded into every session, so every byte costs every session. It is
 byte-capped (`scripts/handoff_lint.py::MAX_BYTES`): it holds RULES plus one line of why and a
@@ -42,19 +44,18 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
 - **The goal (user, 2026-09-22c; refined by DEC-22, DEC-24/26 2026-12-03): both backends answer
   identically on any schema an app needs (Jira/Confluence first), with assurance that is honest
   and legible: tests and benchmarks that say what they cover, before a wider proof. Perf is a
-  bound, not a target.** Why: `docs/architecture/decision-log.md` § "The project goal".
-- **The engine's board is the SOLE authority on open work** since the 2026-11-03 adoption
-  (context-engine CE-167). `scripts/task.py` and its tree format are RETIRED: each task.py record
-  became an engine record in place, body byte for byte, its old id an alias (map:
-  [`docs/evidence/board-import-idmap-2026-11-03.md`](docs/evidence/board-import-idmap-2026-11-03.md)).
-  `task.py` refuses an engine tree; `tests/test_tasktool.py` still pins it on fixtures and on the
-  corpus as of `4826a01`. Its spec and trial docs are history.
+  bound, not a target**, except that the graph index reads any query in constant time, linear in
+  the size of the response (DEC-45). Why: `docs/architecture/decision-log.md` § "The project goal".
+- **Until 1.0 an upgrade or a repair may be "rebuild the index from the tuples" (DEC-48).** The
+  stored tuples and their log are never thrown away, and a changed table layout gets NEW table
+  names (the graph index's end in `_v2` today), so nothing old is destroyed and one can go back.
+- **The engine's board is the SOLE authority on open work.** `scripts/task.py` is RETIRED (its
+  tests stay); an old id resolves as an alias in `task show`.
   * **Every re-rank, close and progress note goes through an engine op** (`task promote` /
     `task touch` / `task close` / `task set` / `task comment`), never a hand edit of a task
     file's frontmatter (the contract's § Rules).
-  * The pre-engine ledger [`docs/history/session-log.md`](docs/history/session-log.md) is
-    FROZEN at its 2026-11-01 entry, and its `read:` / `asked:` receipt lines with it; the
-    engine's ledger is `docs/ledger/session-log.md`, written by `session close`.
+  * The live ledger is `docs/ledger/session-log.md`, written by `session close`;
+    `docs/history/session-log.md` is FROZEN.
   * ⚠ **A message with backticks inside DOUBLE quotes is command-substituted by the shell**
     — the backticked text vanishes silently. Use single quotes, `--file`, or a heredoc.
 - **SCOUTING IS A DELIVERABLE, NOT A BYPRODUCT** (2026-09-13g). Measuring
@@ -86,15 +87,12 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   change). ⚠ The green run counts for that exact commit: write the session records FIRST,
   then push the branch.
 - **The standing footguns.** Write-ups: [`docs/gate-runbook.md`](docs/gate-runbook.md) and the session log.
-  * ⚠ **An exit status reported by a wrapper can lie.** A pipe through `tail`/`tee` reports
-    the PIPE's status, and ANY trailing command after `rc=$?` (a `grep`) sets the status the
-    harness shows. Run `cmd > "$(mktemp /tmp/gate-XXXXXX.log)" 2>&1; rc=$?`,
-    **echo the verdict where you will read it** (`[ $rc -eq 0 ] || echo RED`), and read the
-    log's `PASSED` / last line every time. **One phase per command** (a killed loop orphans a
-    `pytest` that writes the next phase's log), and **never a fixed log path** (two runs into
-    one file pair one run's `rc` with the other's tail; `scripts/gate_lock.py` now makes
-    `verify.sh` refuse a concurrent run). On any exit-code/log disagreement, check for a
-    stray interpreter and re-run alone to a fresh log before believing either.
+  * ⚠ **An exit status reported by a wrapper can lie.** A pipe through `tail`/`tee`, or ANY
+    trailing command after `rc=$?`, sets the status the harness shows. Run
+    `cmd > "$(mktemp /tmp/gate-XXXXXX.log)" 2>&1; rc=$?`, echo the verdict
+    (`[ $rc -eq 0 ] || echo RED`) and read the log's last line. **One phase per command**, and
+    **never a fixed log path**. On any exit-code/log disagreement, look for a stray interpreter
+    and re-run alone to a fresh log before believing either.
   * ⚠ **`HYPOTHESIS_SEED=N` does nothing** — hypothesis never reads that variable, so a
     "multi-seed sweep" written with it runs the SAME seed every time. Only
     `--hypothesis-seed=N` works; `tests/conftest.py` refuses the env var outright.
@@ -104,10 +102,8 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
   * ⚠ **`MIN_CONF_ALL` / `MIN_TESTS_ALL` have ZERO headroom** — they equal the live
     collected counts, so deleting a single test turns the gate red. Adding tests is always
     free; lowering a floor must be a deliberate, reviewed edit.
-  * ⚠ **On a red gate, snapshot with a TEMP INDEX — never `git stash` or
-    `git checkout --`.** `core.autocrlf` rewrites LF → CRLF on the way back out, so the
-    "restored" tree is not the tree you saved (trap (ee) in
-    `formal/history/leaf-family-split-scope-2026-08-05.md`).
+  * ⚠ **On a red gate, snapshot with a TEMP INDEX — never `git stash` or `git checkout --`**:
+    `core.autocrlf` rewrites LF → CRLF, so the "restored" tree is not the tree you saved.
 - **Shared doc conventions live in [`docs/README.md`](docs/README.md)** — liveness states
   (LIVING / FROZEN / ACTIVE-PLAN) and the frozen banner, the session-ledger entry format,
   citation keys, the priority vocabulary (`NOW`/`NEXT`/`LATER`/`HOLD`/`SOMEDAY`) and its
@@ -122,15 +118,11 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
 ## Delegation — the repo-specific half
 **The rule is the contract's coordinator rule** (`docs/framework/contract.md` § Rules: the
 top-level session coordinates and gives every task, even one, to its own subagent; user,
-2026-11-04, DEC-13). It replaces the session-does-the-work reading of `~/.claude/CLAUDE.md`
-§ Delegation (which still says how to delegate and persist). The `ultracode` / `Workflow`
+2026-11-04, DEC-13). The `ultracode` / `Workflow`
 standing approval is 2026-09-20d. Only what is true HERE follows.
 
 - **Sizing claims in this repo have come in LOW, repeatedly**, so the `file::symbol` rule is
   not optional. An agent that returns prose has spent the tokens without buying certainty.
-- **`.scratch/` here is governed by § SCOUTING IS A DELIVERABLE above**, which is stricter
-  than the machine-wide rule: a TRACKED file, the same hour, in the ACTIVE-PLAN shape,
-  labelled first-hand READ / REASONED / UNVERIFIED.
 - **Verified FIRST-HAND before an agent's report is written down**: anything headed for
   `formal/history/` (append-only), a gate pin, a golden, or an `audited_theorems.txt` entry.
   Contradicted reports get reconciled, not averaged.
@@ -138,14 +130,14 @@ standing approval is 2026-09-20d. Only what is true HERE follows.
   level up.
 
 ## Gate
-The branch's `gate` run on GitHub, for the exact commit (DEC-44). A phase by hand:
-`bash formal/verify.sh <phase>` from the repo root (§ Running things); `records` runs
-`context-engine lint` where the engine env exists. `python scripts/gate_status.py` says which phases are
-green LOCALLY on this tree; it cannot see CI. The engine's own `[gate]` is off (`context.toml`),
-so `context-engine commit` does not check the gate.
+The branch's `gate` run on GitHub, for the exact commit (DEC-44); phases by hand: § Running
+things. `python scripts/gate_status.py` says which phases are green LOCALLY on this tree; it
+cannot see CI. The engine's own `[gate]` is off (`context.toml`), so `context-engine commit` does
+not check the gate.
 
 ## The record engine (`context-engine`, adopted 2026-11-03)
-- `context-engine` means `.context-engine/env/python.exe -m context_engine` from the repo root,
+- `context-engine` means `.context-engine/env/python.exe -m context_engine` (`env/bin/python` on
+  Linux) from the repo root,
   with `CE_ACTOR=claude-code/<model-id>` and `CE_SESSION=<key>` set in every command. The env is
   the engine's own, gitignored, never this repo's; rebuild it on a fresh checkout or worktree
   (the ref is also in `gate.yml`'s `engine-lint`; a test holds them equal):
@@ -163,7 +155,7 @@ that hits friction, a bug, a doc gap or an idea about the engine, its kit or the
 the format its header gives; owner words go in verbatim, with their date. The engine repo picks entries up later.
 
 ## Running things
-- Conda env named after the folder, `graph-reachability-zanzibar-index`, under
+- On the owner's laptop (Windows): conda env `graph-reachability-zanzibar-index` under
   `C:/Users/user/anaconda3/envs/`. `verify.sh` resolves the interpreter itself (`resolve_py`);
   `ZANZIBAR_PY` is an optional override, not a prerequisite (`docs/gate-runbook.md`
   "Interpreter"). ⚠ **The Lean toolchain is not on `PATH`**: `lake`/`lean` live in
@@ -177,22 +169,21 @@ the format its header gives; owner words go in verbatim, with their date. The en
   benchmarks, probes and ad-hoc scripts.
 - The full suite is the gate (`tests/` + `formal/conformance/`; more in `tests/` with a
   PostgreSQL DSN), with `-ge` floors on both (`MIN_TESTS_ALL` / `MIN_CONF_ALL`). **No
-  figures here, deliberately**: a count in this file once understated the suite by hundreds
-  of tests within weeks (`ZT-P3-5`). Live figures live in ONE machine-checked place,
+  figures here, deliberately** (they rot within weeks). Live figures live in ONE machine-checked place,
   `formal/FINAL_REVIEW.md`'s generated counts block (`verify.sh` step 4e; regenerate with
   `python -m formal.conformance.doc_counts --generate`). Re-measure with
   `pytest <dir> -q --collect-only` before quoting one anywhere.
 - **The gate = `bash formal/verify.sh <phase>`**, because the one-shot blows the harness's
-  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/8`…`8/8`; a
+  ~10-min command cap: `lean`, `records`, `conf-tile:1/5`…`5/5`, `tests-tile:1/8`…`8/8`, `pg`
+  (or `pg-tile:1/5`…`5/5`); a
   tests tile may run beside `lean` or a conf tile (lock classes in `verify.sh`).
   The tiles are a structural partition (collected fresh, index mod K), so a new test file
   needs no list update. Every phase asserts a count floor, a nonzero pass count, the pytest
   exit code, and zero `skipped`/`xpassed`/`deselected`; `xfailed` is zero for conformance and
   budgeted for `tests/` (`MAX_TESTS_XFAILED`). `lean` also pins the audited theorem NAMES,
   the headline theorem STATEMENTS, every `CORRESPONDENCE.md` anchor; `records` runs the
-  record readers (`handoff_lint.py`, the counts pin, reader tests, engine lint). Each local run appends to the gitignored `.gate-runs/ledger.tsv`;
-  `python scripts/gate_status.py` reports which phases are green **on the current tree**.
-- **GitHub Actions runs the same gate (`TK122`)**: `.github/workflows/gate.yml` is one job
+  record readers (`handoff_lint.py`, the counts pin, reader tests, engine lint).
+- **GitHub Actions runs the same gate**: `.github/workflows/gate.yml` is one job
   per phase on Linux, and `.github/workflows/fuzz.yml` is the multi-seed sweep
   (`canary.yml`: on-push tripwire on today's graph/set ratios, not the DEC-22 bar, TK-34).
   **`gate` runs on every branch push, `fuzz` on `master`; babysat, unscheduled.** The workflows only
@@ -230,11 +221,13 @@ Module map and pointers: `docs/architecture/overview.md`.
   and closed rows; the key is `docs/architecture/overview.md` § "Renamed in TK120". No
   compatibility shims exist.
 - **`src/zanzibar/graphindex/`** — the graph index. `ReachabilityIndex` (core.py)
-  materializes the full transitive closure as ref-counted pairs, so `check` is O(1);
+  materializes the full transitive closure, so `check` is O(1). It is stored as compressed sets,
+  not one row per pair (`pairsets.py` writes them, `pairreads.py` reads; the `rows` layout is
+  deleted, `docs/architecture/index-history.md`);
   `WildcardIndex` (wildcard.py) adds materialized `*` bridges and the derived-relation read
   path (edge probe + residue). **Boolean operators are derived predicates**: `processor.py`
-  (the delta processor: reconcile + per-stratum cascade over the outbox), `outbox.py`
-  (`DeltaOutbox`; write paths return None, deltas are rows), `invariants.py` (I1–I12
+  (the delta processor: reconcile + per-stratum cascade over the transaction's changes), `outbox.py`
+  (`DeltaOutbox`; write paths return None, deltas are rows), `invariants.py` (I1–I14
   checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (the pair sets,
   `Residue`). Offline bulk bootstrap for `build_index`: `closure_stream.py` + `bulk_build.py`.
 - **`src/zanzibar/setengine/`** — the set engine. Stores only raw tuples (`RelationTuple`),
@@ -243,6 +236,9 @@ Module map and pointers: `docs/architecture/overview.md`.
   `PySets`; never `isinstance`-check the underlying set type); `memberset.py` the
   star-closed `MemberSet` (`pos` / `stars` / `neg`); `engine.py` `SetEngine` (`check` /
   `expand` / `lookup`, `rebuild()` replays from `RelationTuple`).
+- **`src/zanzibar/bitmapengine/`** — the bitmap engine (internal); its front door is
+  `src/zanzibar/store/bitmap.py::BitmapStore`. A view in `zanzibar_bm_*` tables, rebuildable
+  from `RelationTuple`.
 - **`src/zanzibar/schema/`** — the shared schema layer (`__init__` re-exports the public
   names). Recursive-descent parser → `SchemaAST`; `compile_ruleset` produces the graph
   index's Filters/Rules **plus, for boolean (tainted) relations, the AOT derived-predicate
@@ -268,9 +264,8 @@ Module map and pointers: `docs/architecture/overview.md`.
 
 ## Testing conventions
 - The **validation matrix** (`tests/test_matrix.py`) is what pins "same semantics":
-  handwritten expectations · oracle · set engine · graph index, compared over a full query
-  grid, under **both** `SetOps`. Boolean schemas run **4-way** (graph included, processor-
-  maintained, I9-audited per op).
+  handwritten expectations · oracle · all three engines, compared over a full query grid, under
+  **both** `SetOps`. Boolean schemas too (graph processor-maintained, I9-audited per op).
 - The **ParityEngine** (`tests/parity.py`) is the default engine for integration-style
   tests: every op fans out to all backends with unanimity, I12, and full-grid oracle parity
   asserted internally. **Paranoia mode** (default ON via `make_wildcard_index`) runs the
@@ -365,8 +360,7 @@ Module map and pointers: `docs/architecture/overview.md`.
     `SchemaRecord` (`TK140`); a direct write on a logged store raises
     `UnloggedWriteRefused` instead of silently diverging the source from the index.
 - **Supported backends: SQLite (dev/test) and PostgreSQL (the server). MySQL is NOT
-  supported** — don't reason about it, and don't leave InnoDB facts in comments (one was half
-  the justification for a live fail-open, `docs/spec-deviations.md` 2026-07-27). **`READ
+  supported** — don't reason about it or leave InnoDB facts in comments. **`READ
   COMMITTED` is the only isolation level a caller's session may have** —
   `TupleSource`/`Store` raise `UnsafeIsolationLevel` at construction for anything else,
   SERIALIZABLE included. Only the library's own read-only side sessions use REPEATABLE READ:
@@ -387,9 +381,8 @@ Module map and pointers: `docs/architecture/overview.md`.
 - **Derived-relation exclusivity (I5)**: only the delta processor writes incoming direct
   edges on derived-public families (`WildcardIndex.processor_writes` flag); users write
   public names, `RuleSet.apply` routes them onto leaf families. A graph write on a boolean
-  schema must run `DeltaProcessor.run_cascade(watermark)` in the same transaction
-  (synchronous v1) — see
-  `GraphBackend.apply` in `tests/test_matrix.py`.
+  schema must run `DeltaProcessor.run_cascade` in the same session and transaction (synchronous
+  v1) — see `GraphBackend.apply` in `tests/test_matrix.py`.
 - **TTU parents are STORED tupleset tuples**, never computed membership (oracle-pinned
   Zanzibar semantics; hence the direct-only tupleset rule above). Storage leaves are still
   split from rule-routed leaves on DERIVED relations, where a Direct arm's stored tuples must
