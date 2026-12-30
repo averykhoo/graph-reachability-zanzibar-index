@@ -7,6 +7,7 @@ decided: 2026-12-30
 session: 2026-12-26a
 decision_status: ACCEPTED
 body_sha: sha256:36d9bf634457fec526497d7d4ae288ff5efb7f87393e91eb10031a7ef9b39474
+supersedes: [DEC-49]
 ---
 
 **Owner, 2026-12-30 (verbatim):** "Aren't we removing the log entirely"; then, asked "Should I remove the permission change log completely, including the option to turn it on?": "Okay then let's remove it entirely, just hold what we need for the update in memory then drop it after"

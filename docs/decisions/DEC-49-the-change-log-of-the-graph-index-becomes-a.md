@@ -5,8 +5,10 @@ title: The change log of the graph index becomes a setting, off by default, afte
 actor: owner
 decided: 2026-12-29
 session: 2026-12-26a
-decision_status: ACCEPTED
+decision_status: SUPERSEDED
 body_sha: sha256:456cdfd9270de006623f8bde60359e0668eb0aa69ca2e7e523c085ace0acc659
+status: deprecated
+superseded_by: DEC-50-the-change-log-of-the-graph-index-is-removed-a.md
 ---
 
 **Owner, 2026-12-29 (verbatim):** "why not stop writing this log entirely"; then, asked "Do you want me to plan for the log being off by default, once the faster bulk write is built and checked?": "yes lets do that"
