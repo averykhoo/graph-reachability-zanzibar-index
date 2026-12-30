@@ -23,7 +23,7 @@ from types import EllipsisType
 from typing import TYPE_CHECKING, Any
 
 from pyroaring import BitMap
-from sqlalchemy import (and_, func, or_)
+from sqlalchemy import and_, or_
 from sqlalchemy import select as _select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import col, select
@@ -32,7 +32,7 @@ from .cascade_mark import note_write as _note_cascade_owed
 from . import checkreads, pairreads
 from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, one_state, persisted_id
 from .invariants import InvariantViolation
-from .models import DeltaOutbox, IndexGeneration, Node, Residue
+from .models import IndexGeneration, IndexStore, Node, Residue
 from .overlay import Overlay, opened
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import poison_unless_owned
@@ -47,6 +47,8 @@ from zanzibar.schema import (AdmissionRejected, IndexResourceLimit, SchemaInfo,
 
 if TYPE_CHECKING:   # processor imports this module at module level
     from .processor import DeltaProcessor
+
+_STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
 
 
 @dataclass
@@ -1741,16 +1743,14 @@ class WildcardIndex:
         return self._at_one_moment(attempt)
 
     def _position(self) -> tuple[Any, ...]:
-        """Moves with every commit that changes who reaches what: the newest outbox row (each
-        such change writes one, and so does a rebuild) and the generation (a rebuild starts a new
-        one; either alone shows a rebuild). ``_also_moves`` adds ``Store``'s cursor, which moves
-        with every write applied, one that left no outbox row too."""
-        store = self.idx.store_id
-        newest = _select(func.max(col(DeltaOutbox.id))).where(
-            col(DeltaOutbox.store_id) == store).scalar_subquery()
+        """Moves with every commit that can change who reaches what: ``change_seq`` of the
+        store's row, which every writer steps with its lock, and the generation (a rebuild
+        starts a new one). ``_also_moves`` adds ``Store``'s cursor."""
+        changes = _select(_STORE.c.change_seq).where(
+            _STORE.c.id == self.idx.store_id).scalar_subquery()
         generation = self._generation_query().scalar_subquery()
         return tuple(self.idx.session.execute(
-            _select(newest, generation, *self._also_moves)).one())
+            _select(changes, generation, *self._also_moves)).one())
 
     def _generation_query(self) -> Any:
         return _select(col(IndexGeneration.generation)).where(

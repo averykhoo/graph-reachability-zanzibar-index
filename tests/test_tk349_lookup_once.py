@@ -338,20 +338,20 @@ def test_an_index_that_never_stands_still_is_refused(tmp_path, monkeypatch):
 
 def test_a_rebuild_to_an_empty_index_moves_the_position(tmp_path):
     """Every tuple is gone from the log and the index is rebuilt from nothing. Both halves of the
-    position show it: the rebuild's outbox row and the new generation."""
+    position show it: the store's change counter and the new generation."""
     with closing(Session(engine_for(tmp_path))) as session:
         store = Store(session, 's', schema=SCHEMA, sync=False)
         raw = bare('u1', 'reader', 'page:p0')
         store.add_tuple(*raw)
         store.catch_up()
         session.commit()
-        newest, generation, _applied = store.widx._position()
+        changes, generation, _applied = store.widx._position()
         store.remove_tuple(*raw)
         session.commit()
         rebuild_index(session, 's')
         session.commit()
         after = store.widx._position()
-        assert after[0] > newest > 0 and after[1] != generation
+        assert after[0] > changes > 0 and after[1] != generation
 
 
 # --------------------------------------------------------------------------- #

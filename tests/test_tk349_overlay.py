@@ -821,12 +821,13 @@ def test_the_locks_come_first_and_in_their_order(worlds, count):
         return next(i for i, sql in enumerate(said) if all(x in sql for x in words))
     lock = ('FOR UPDATE',) if w.engine.dialect.name == 'postgresql' else ('UPDATE',)
     said = count(w, lambda: store.add_tuple('user:a', 'member', 'group:g'))
-    source, index = (first(said, *lock, f'zanzibar_{t}') for t in ('schema_record', 'store_v2'))
+    step = 'UPDATE zanzibar_store_v2'       # the index's lock is an UPDATE on both (TK-404)
+    source, index = first(said, *lock, 'zanzibar_schema_record'), first(said, step)
     reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'reach_', 'residue_v2', 'delta_outbox_v2')]
     assert source < index < min(reads), said
     w.session.commit()
     said = count(w, lambda: w.widx.idx.add_edge('...', 'user', 'a', 'member', 'group', 'g'))
-    assert first(said, *lock, 'zanzibar_store_v2') < first(said, 'zanzibar_node_v2'), said
+    assert first(said, step) < first(said, 'zanzibar_node_v2'), said
     w.session.rollback()
 
 

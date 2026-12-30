@@ -257,7 +257,7 @@ def test_one_read_asks_for_the_cursor_once(tmp_path, sync, behind):
             refused = behind and sync and name in INDEX
             assert (answer is LookupNotFresh) is refused, name
             cursor = [q for q in seen if 'zanzibar_index_cursor_v2' in q]
-            asked = [q for q in cursor if 'zanzibar_delta_outbox_v2' not in q]
+            asked = [q for q in cursor if 'change_seq' not in q]
             several = name == 'lookup_reverse' and not refused
             assert len(cursor) - len(asked) == (2 if several else 0), (name, seen)
             # a refusal also asks for the lag, to say it

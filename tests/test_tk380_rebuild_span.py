@@ -21,12 +21,12 @@ Sabotage (2026-12-27, SQLite; each in ``wildcard.py`` unless said):
   'al' has no id``;
 * a person's ``lookup`` back to ``_lookup``: ``14 wrong`` (``lookup user:al``, short answers);
 * ``_forward_ordinals`` takes any generation: ``DID NOT RAISE StaleLookupIds``;
-* ``_position`` without the newest outbox id and cursor: ``2 wrong``,
+* ``_position`` without the newest outbox id (now ``change_seq``) and cursor: ``2 wrong``,
   ``'lookup_reverse can_view doc:2'``, ``'neither state'``;
 * a seed ``w_any`` counts unwitnessed: not seen here; ``test_tk138_userset_self_relation.py::
   test_seed_shape_wildcard_unwitnessed_entity_is_denied``, ``graph=True oracle=False``;
 * ``_position`` without ``_also_moves``: ``assert (26, ...) != (26, ...)`` in the write with no
-  outbox row;
+  outbox row (green since ``change_seq``, which that write moves too, TK-404);
 * without the name list in ``_node_ids_where`` / ``pairreads._ids_where``: the plan has
   ``(store_id=? AND predicate=? AND type=?)``;
 * the check of a moved userset not compared: ``allowed at no moment, struck before statement
@@ -517,8 +517,8 @@ def test_a_check_of_several_statements_spans_a_commit(tmp_path):
 
 def test_a_write_with_no_outbox_row_moves_a_stores_position(w):
     """A second way to a pair that already has one changes who reaches what nowhere, and writes
-    no outbox row; the cursor moves. ``Store`` compares it, so that no argument about which
-    writes leave a row is needed."""
+    no outbox row; the store's change counter and the cursor move, so that no argument about
+    which writes leave a row is needed."""
     def outbox_and_position():
         w.session.rollback()
         return (w.session.connection().exec_driver_sql(

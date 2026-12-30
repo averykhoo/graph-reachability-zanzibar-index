@@ -19,6 +19,9 @@ The next version, and a breaking one.
   at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
   After reading, commit or roll back: the reader never ends your transaction, so never read on a
   `Store`'s own session and carry on.
+- `zanzibar_store_v2.change_seq`, which every transaction that writes the index moves. A lookup
+  compares it to see a commit made between its statements. On SQLite without foreign keys, a
+  write for a store id that has no row there now makes the row.
 
 ### Changed (breaking)
 

@@ -45,7 +45,7 @@ from zanzibar.setengine.setops import SetOps
 
 from . import pairsets, residuesets
 from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
-from .core import load_rows, reserve_node_ids
+from .core import load_rows, lock_store_row, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
 from .models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue
 from .outbox import write_snapshot_marker
@@ -427,8 +427,10 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     """Build the graph index ``index_store_id``, which must hold no graph state, from the stored
     tuples of ``source_store_id``, inside the caller's transaction. ``ops``: the sets to work
     with (default: ``pyroaring``'s where it is installed, builtin ones otherwise)."""
-    # First, so that it holds the write lock on SQLite, and also for a build of nothing: a
-    # REBUILD to nothing threw a closure away, and a reader that is not told keeps it.
+    # The store's lock first: it steps the change counter, holds other writers off and, on
+    # SQLite, takes the write lock. A build of nothing needs it too.
+    lock_store_row(session, index_store_id)
+    # A REBUILD to nothing threw a closure away: a follower of the outbox must be told.
     write_snapshot_marker(session, index_store_id)
     builder = ClosureBuilder(ruleset, schema_info, ops)
     builder.load(_facts(session, source_store_id))

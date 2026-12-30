@@ -369,9 +369,9 @@ Module map and pointers: `docs/architecture/overview.md`.
   `src/zanzibar/graphindex/core.py::is_sqlite` + `take_row_write_lock`, and
   `src/zanzibar/store/source.py::assert_read_isolation`. New dialect branching goes
   *there*, not sprinkled through call sites or prose.
-- **Concurrency**: `ReachabilityIndex._lock_store` (a `FOR UPDATE` store-row lock)
-  serializes writers per store on PostgreSQL; it's a no-op on SQLite, which serializes
-  writers itself (concurrent SQLite writers need retry on `SQLITE_BUSY` / node-creation
+- **Concurrency**: `ReachabilityIndex._lock_store` (an UPDATE of the store row)
+  serializes writers per store on PostgreSQL; on SQLite it takes the database's one write
+  lock (concurrent SQLite writers need retry on `SQLITE_BUSY` / node-creation
   `IntegrityError`). Use one `Session` per thread — never share one. **Multi-instance
   (HA):** writers take the source lock (`TupleSource._lock_source`, the `SchemaRecord` row)
   BEFORE the graph store lock (lock ordering), and `TupleSource.add/remove` catch the

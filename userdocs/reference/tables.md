@@ -64,7 +64,7 @@ migrations.
 | `zanzibar_tuple_log` | every accepted write, as an `ADD` or `REMOVE` row. A row's `id` is the freshness token the write returned. The source of truth; rows are never updated or deleted. | every write, permanently |
 | `zanzibar_relation_tuple` | the tuples that are currently stored | with the live tuples |
 | `zanzibar_index_cursor_v2` | one row per graph index: the last log id it has applied, and the stall marker when it cannot apply the next row | per store |
-| `zanzibar_store_v2` | one row per graph index store id | per store |
+| `zanzibar_store_v2` | one row per graph index store id, with `change_seq`, which every write of the index moves | per store |
 | `zanzibar_node_v2` | the graph index's nodes: an entity, a userset or a relation on an object | with the index |
 | `zanzibar_reach_out_v2` | the graph index's precomputed reachability: for a subject and a run of 4,096 node ids, the set of nodes it reaches | with the index |
 | `zanzibar_reach_in_v2` | the same from the other end, with the reference counts: for an object and a run of 65,536 node ids, the set of nodes that reach it | with the index |
@@ -101,7 +101,8 @@ reading a table.
 ## Deleting a store
 
 The library has no call that deletes a store. To remove one (for example a tenant's data),
-close every `Store` and `BitmapStore` instance on that store id, then delete its rows from all the
+close every `Store` and `BitmapStore` instance on that store id and stop lookups on a bare
+`WildcardIndex` of it, then delete its rows from all the
 tables you have in one transaction. Most tables carry the id in `store_id`; `zanzibar_store_v2` holds it in `id`
 and `zanzibar_index_cursor_v2` in `index_store_id`. Four tables of sets carry no store id: they
 know a store by its nodes, so delete from them first, while the nodes are still there. Delete the

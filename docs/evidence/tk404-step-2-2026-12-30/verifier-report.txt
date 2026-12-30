@@ -1,0 +1,20 @@
+# Verifier notes, TK-404 step 2 (d7dbb7a)
+READ: bulk_build.py::bulk_build takes no store lock -> no change_seq step (only the marker row moved the old position). To reproduce.
+READ: session.merge(IndexStore(id=..)) sets change_seq back to 0 (model default). To reproduce.
+READ: one_state FOR SHARE at REPEATABLE READ can now raise 40001. To reproduce.
+RUN probe1.py (both DBs, base vs new):
+- session.merge(IndexStore(id)) + write each txn: base MOVED, new NOT MOVED (1->1; merge last: 0->0). FINDING.
+- raw SAVEPOINT rolled back round first write, then write: base MOVED, new NOT MOVED.
+- direct bulk_build: base moves by the marker row, new 0->0. FINDING (internal function; build/rebuild lock before it).
+- PG: a direct bulk_build / plain Node insert goes past an open writer now (KEY SHARE vs NO KEY UPDATE), base waited.
+- nested begin_nested, dirty description, two stores, stale object: fine.
+RUN probe2.py: SQLite with foreign_keys=ON and no store row: base IntegrityError, new makes the row (also on a refused remove). FINDING.
+- one_state at REPEATABLE READ after a commit: base ok, new 40001. idle catch_up does not move the counter.
+fuzz.py: red instrument (no step, log off, bare reader, sqlite 45 s): 13 TORN / 758 asked; merge(IndexStore) before each commit: 13 TORN / 718; shipped code 0 / 400. Full campaign running (campaign.sh, fz_*.log).
+mut.py own module on SQLite, survivors: pairsets_lock_no_step, step_only_in_root (writes in a released begin_nested do not step), compare_only_once, rebuild_no_lock_of_its_own, pg_arm_no_step (expected on SQLite).
+fix: unmapped column (fix_merge.py) makes both merge cases move; 23 tests pass.
+Campaign: 0 torn in 218 seeds on shipped code; first async pg run had an instrument fault (hold-off in catch_up not modelled), fixed, rerun clean. nostep red: 6-8 torn per 13-18 seeds.
+Cost: lock+commit WAL 129/96 B (base) vs 115 B; Store.add_tuple 4528 vs 4682 B, 24.3 vs 25.0 ms; 5000/5000 HOT, table stays 8 kB; with an old snapshot open 256 kB.
+SQLite trace.py (22 calls, base vs new): identical statements, order, and lock refusals.
+Two writers PG: 4x60 writes, seq +240, 0 wrong. Survivors in 11 modules (401 tests): pairsets_lock_no_step, step_only_in_root. compare_only_once caught by tk387.
+fix.patch: unmapped column, bulk_build lock, foreign_keys guard; tried, tests green. Verdict MERGE AFTER FIXES.

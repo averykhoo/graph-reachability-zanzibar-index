@@ -177,6 +177,14 @@ study or measure it. Do not write to it directly from an application; use a `Sto
   an earlier transaction committed without one, what another `Session` wrote, or what a savepoint
   or commit of the raw `Connection` did: take savepoints with `Session.begin_nested`, and run
   `backfill` to repair.
+- A lookup of several statements sees another transaction's commit by a counter on the store's
+  row, which a transaction moves at its first write, and again at its first write inside or
+  after a `Session.begin_nested`. A `SAVEPOINT` of the raw `Connection`, or one sent as SQL,
+  rolled back around the first write and followed by another write, takes the move back: a
+  lookup elsewhere can then answer from two states. Take savepoints with `Session.begin_nested`.
+- A reader that shares the writer's connection (SQLite in memory with one pooled connection)
+  reads writes that are not committed, and the counter does not move for each of them. Give
+  readers a connection of their own.
 - **A cascade that raised is not run again.** When `run_cascade`, `reconcile`,
   `reconcile_subject`, `reconcile_subjects` or `backfill` raises after it has changed something,
   or `advance_index` does, `session.commit()` and every further write raise

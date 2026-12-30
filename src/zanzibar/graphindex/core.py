@@ -468,13 +468,19 @@ def driver_in_transaction(raw: Any) -> bool:
     return getattr(getattr(raw, 'info', None), 'transaction_status', 0) != 0
 
 
+def _has_one_snapshot(conn: Connection) -> bool:
+    """Whether the server's transaction keeps one snapshot for all its reads."""
+    return conn.exec_driver_sql('SHOW transaction_isolation').scalar() in (
+        'repeatable read', 'serializable')
+
+
 @contextmanager
 def one_state(session: Session, store_id: str) -> Iterator[str | None]:
     """For reads of several statements that no commit can tear, in the caller's own
     transaction. Yields None when that holds, else why it cannot be had.
 
-    PostgreSQL: the store's row is locked ``FOR SHARE``, so index writers wait until the block
-    ends. SQLite: a savepoint keeps one snapshot (without WAL, writers wait too). Both end by
+    PostgreSQL: a transaction at REPEATABLE READ or above has one state already; any other
+    locks the store's row ``FOR SHARE``, so index writers wait until the block ends. SQLite: a savepoint keeps one snapshot (without WAL, writers wait too). Both end by
     ``ROLLBACK TO SAVEPOINT``, which gives the lock back; nothing of the caller's is flushed,
     expired or committed. The block must only read."""
     # TK-387. Plain SAVEPOINT statements: ``begin_nested`` flushes, and expires on rollback.
@@ -486,7 +492,8 @@ def one_state(session: Session, store_id: str) -> Iterator[str | None]:
     conn.exec_driver_sql('SAVEPOINT zanzibar_one_state')
     try:
         why = None
-        if not sqlite:
+        # At those levels the lock would fail on a row written since the snapshot.
+        if not sqlite and not _has_one_snapshot(conn):
             try:
                 conn.execute(sa_select(IndexStore.__table__.c.id)  # type: ignore[attr-defined]
                              .where(IndexStore.__table__.c.id == store_id)  # type: ignore[attr-defined]
@@ -527,8 +534,7 @@ def hold_one_state(session: Session, store_id: str) -> bool:
     autocommit = getattr(raw, 'autocommit', False) is True
     if autocommit and not driver_in_transaction(raw):
         raise _no_one_state('the connection is in autocommit mode')
-    if conn.exec_driver_sql('SHOW transaction_isolation').scalar() in (
-            'repeatable read', 'serializable'):
+    if _has_one_snapshot(conn):
         return conn.execute(row).first() is not None
     conn.exec_driver_sql('SAVEPOINT zanzibar_hold')      # only to keep a refusal harmless
     try:
@@ -551,6 +557,18 @@ def _no_one_state(why: str, *, server: bool = True) -> WriteLockUnsafe:
         f'transaction{other}.')
 
 
+_STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
+
+
+def lock_store_row(session: Session, store_id: str) -> bool:
+    """The store's write lock, taken by stepping ``change_seq``, so every transaction that can
+    write the index moves it. One statement on both databases. False without a store row."""
+    step = (update(IndexStore).where(col(IndexStore.id) == store_id)
+            .values({_STORE.c.change_seq: _STORE.c.change_seq + 1}).returning(col(IndexStore.id))
+            .execution_options(synchronize_session=False))
+    return take_row_write_lock(session, step, step) is not None
+
+
 def take_row_write_lock(session: Session, lock_select, lock_update):
     """Take the per-store write lock for the rest of the transaction.
 
@@ -558,8 +576,9 @@ def take_row_write_lock(session: Session, lock_select, lock_update):
     transaction ends"):
 
     * **PostgreSQL** (the supported server; this arm is what any non-SQLite dialect
-      gets) -- ``lock_select``, a ``SELECT ... FOR UPDATE`` on the store's lock row.
-      It blocks a second writer, at ROW granularity, and releases on commit.
+      gets) -- ``lock_select``, a ``SELECT ... FOR UPDATE`` or an ``UPDATE`` of the store's
+      lock row (the ``UPDATE``'s lock is ``FOR NO KEY UPDATE``). It blocks a second writer,
+      at ROW granularity, and releases on commit.
     * **SQLite** -- ``with_for_update()`` compiles to a PLAIN SELECT on pysqlite (no
       ``FOR UPDATE`` in the emitted statement; verified), so the documented lock was a
       silent NO-OP and, worse, pysqlite's default ``isolation_level=''`` runs SELECTs
@@ -579,7 +598,7 @@ def take_row_write_lock(session: Session, lock_select, lock_update):
     # Provenance (moved out of the docstring, TK123 item 14): ZT-P1-4;
     # ``tests/test_postgres_ha.py``.
     if not is_sqlite(session):
-        return session.exec(lock_select).first()
+        return session.execute(lock_select).first()
     _ensure_sqlite_busy_timeout(session)
     stmt = lock_update.execution_options(synchronize_session=False)
     for attempt in range(SQLITE_BUSY_RETRIES):
@@ -922,7 +941,7 @@ class ReachabilityIndex:
     Stateful interface to interact with the transitive closure DAG.
     Operates inside a provided Session to allow multi-edge transactional batching.
 
-    Concurrency: every write takes a per-store row lock (``SELECT ... FOR UPDATE`` on
+    Concurrency: every write takes a per-store row lock (an ``UPDATE`` of the store's row on
     PostgreSQL; SQLite's database write lock) so that a whole logical write -- the check-then-act cycle test *and* the
     read-modify-write ref-count updates across the affected closure region -- is atomic
     with respect to other writers to the same store. Without it, two concurrent writers on
@@ -962,7 +981,7 @@ class ReachabilityIndex:
         # warning instead of refused. THREAD-SCOPED for the same reason as
         # ``_writing_derived_flag``. See ``fanout_cap_suspended``.
         self._fanout_cap_suspended = _ThreadFlag()
-        # Identity of the SessionTransaction under which this store's FOR UPDATE lock
+        # Identity of the SessionTransaction under which this store's row lock
         # is already held (perf P12a). ``None`` = no lock taken in the current
         # transaction. See ``_lock_store``.
         self._locked_txn: tuple | None = None
@@ -1063,8 +1082,8 @@ class ReachabilityIndex:
 
         A single ``add_edge`` / ``remove_edge`` mutates a data-dependent set of
         transitive-closure rows *and* performs a check-then-act cycle test; both must be
-        atomic w.r.t. other writers. We take a row-level ``FOR UPDATE`` lock on the store
-        row rather than locking each affected edge: the affected set is discovered while
+        atomic w.r.t. other writers. We lock the store's row, by updating it, rather
+        than locking each affected edge: the affected set is discovered while
         walking the graph, so locking it piecemeal in graph order invites deadlocks --
         serializing at store granularity is deadlock-free and matches the reality that one
         logical write already touches many rows.
@@ -1072,19 +1091,22 @@ class ReachabilityIndex:
         On PostgreSQL this blocks other writers to the store until this transaction
         commits/rolls back; that the block is real and row-granular is now observed, not
         assumed (``tests/test_postgres_ha.py`` holds this very ``IndexStore`` row and watches
-        a writer queue on it). A missing store row simply yields no lock (harmless).
+        a writer queue on it). A missing store row yields no lock; only SQLite without foreign
+        keys writes on without one, and the row is then made.
+
+        The lock is an ``UPDATE`` that steps ``IndexStore.change_seq`` (``lock_store_row``),
+        which is how a lookup sees a commit (``WildcardIndex._position``).
 
         SQLITE (ZT-P1-4, 2026-07-26): ``with_for_update()`` compiles to a plain SELECT
         on pysqlite, so this lock used to be a silent NO-OP -- the old docstring's
         "the engine already takes a database-level write lock" is only true from the
         first WRITE statement onward, which is *after* the check-then-act cycle test
         and (with pysqlite's default ``isolation_level=''``) not even in the same
-        transaction as the validating SELECTs. ``take_row_write_lock`` therefore issues
-        a no-op UPDATE of the store row on a SQLite bind, which takes SQLite's RESERVED
+        transaction as the validating SELECTs. The ``UPDATE`` takes SQLite's RESERVED
         write lock here, at lock time, and holds it until the transaction ends.
 
         Transaction-scoped memo (perf P12a): the lock is held for the whole transaction,
-        so re-issuing the ``SELECT ... FOR UPDATE`` on a row this transaction already
+        so taking it again on a row this transaction already
         locked is a pure no-op round trip. We remember the ``SessionTransaction`` object
         under which the lock was taken and short-circuit while it is still live. Keying
         on the object *identity* (not a boolean) is what makes this rollback-safe:
@@ -1102,15 +1124,23 @@ class ReachabilityIndex:
         ``Session`` is caller-supplied, and wrapping a speculative write in a savepoint and
         rolling back on rejection is an ordinary caller pattern. Including the nested
         transaction's identity makes entering or leaving any savepoint invalidate the memo,
-        so the real lock is re-taken.
+        so the real lock is re-taken. The step of ``change_seq`` rests on the same key: a
+        rollback that undoes it takes the memo with it.
         """
         txn = self.session.get_transaction()
         key = (txn, self.session.get_nested_transaction())
         if txn is not None and key == self._locked_txn:
             return
         _follow_savepoint_rollbacks(self.session)
-        take_row_write_lock(self.session, *store_lock_statements(self.store_id))
-        # Capture AFTER the select: the lock SELECT itself may have autobegun the
+        if not lock_store_row(self.session, self.store_id) and is_sqlite(self.session):
+            self.session.flush()                # a store row of the caller's still pending
+            if not (lock_store_row(self.session, self.store_id) or
+                    self.session.connection().exec_driver_sql('PRAGMA foreign_keys').scalar()):
+                # Only SQLite without foreign keys lets a write go on without the row, and a
+                # lookup then has no counter to compare.
+                self.session.execute(insert(_STORE).values(
+                    **IndexStore(id=self.store_id).model_dump(), change_seq=1))
+        # Capture AFTER the lock: the lock statement itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
         # ``(root, nested)`` pair -- see the savepoint note in the docstring.
         self._locked_txn = (self.session.get_transaction(),

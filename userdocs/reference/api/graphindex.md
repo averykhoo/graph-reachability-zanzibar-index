@@ -250,7 +250,8 @@ The tables these row classes map are listed on the [Database tables](../tables.m
 .. py:class:: IndexStore
 
    A row of the ``zanzibar_store_v2`` table: one per graph index store id. Columns: ``id``,
-   ``description``, ``created_at``.
+   ``description``, ``created_at``. The table also has ``change_seq``, which goes up in every
+   transaction that writes the index; it is not an attribute of the class.
 
 .. py:class:: Node
 
