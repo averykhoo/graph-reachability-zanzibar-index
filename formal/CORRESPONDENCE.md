@@ -2540,7 +2540,7 @@ no-Lean-impact change, not perf only.)*
   2026-07-14).** Both below the model's abstraction; no Lean def describes them.
   `ReachedByW3d2E` (§6) models the sync write path as *admitted write +
   same-transaction cascade* — WHAT is applied and THAT it is one transaction.
-  P12a memoizes the `SELECT…FOR UPDATE` store-lock re-take per transaction
+  P12a memoizes the store-lock re-take (an `UPDATE` of the store row) per transaction
   (locking/concurrency is unmodeled; the lock is still taken, once, before the
   cursor read — and see the `ZT-P1-7` entry above, which fixed that memo's key).
   P12b hands `src/zanzibar/store/apply.py::advance_index` the just-flushed

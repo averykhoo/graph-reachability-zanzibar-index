@@ -21,12 +21,16 @@ class IndexStore(SQLModel, table=True):
     and allows attaching arbitrary metadata to the graph boundary. Its ``id`` is the
     same store id that ``zanzibar.store.Store`` and ``SchemaRecord`` use. This is the
     index's bookkeeping row, not the user-facing ``zanzibar.store.Store`` class.
+
+    ``change_seq`` goes up in every transaction that writes the index; a lookup of several
+    statements compares it to see that nothing was committed between them.
     """
     __tablename__ = "zanzibar_store_v2"
 
     id: str = Field(primary_key=True)
     description: str = Field(default="")
     created_at: float = Field(default_factory=time.time)
+    change_seq: int = Field(default=0, sa_type=BigInteger, sa_column_kwargs={'server_default': '0'})
 
 
 class Node(SQLModel, table=True):

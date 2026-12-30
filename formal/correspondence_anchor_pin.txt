@@ -388,7 +388,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	
 src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached	py:function	111ef1fe95449a7d
 src/zanzibar/graphindex/core.py::ReachabilityIndex._check_path_counts	py:function	028338e9183d1a96
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_region_counts	py:function	53ccd951cd108a1f
-src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	ff891cfb99e888e1
+src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	05c3bef69f25ccd1
 src/zanzibar/graphindex/core.py::ReachabilityIndex._node_facts	py:function	0f70546eb0a865f6
 src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	103b7d016c523421
 src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family	py:function	87c0d4e07557211e
@@ -534,7 +534,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._entity_has_witness	py:functi
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_filtered	py:function	a94382309486ceb5
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_matching	py:function	cab0efaffd6e1fa6
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._maybe_remove_bridges	py:function	2b789247b8f03db4
-src/zanzibar/graphindex/wildcard.py::WildcardIndex._position	py:function	1be73d2de8d1d55f
+src/zanzibar/graphindex/wildcard.py::WildcardIndex._position	py:function	e9d37e179f24a08e
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets	py:function	92ca204c57ee7217
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once	py:function	1204228f80336f69
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._reject_latent_star_cycle	py:function	5a4111bac26ee36a
