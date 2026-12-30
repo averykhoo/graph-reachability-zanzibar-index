@@ -701,13 +701,14 @@ UNDECORATED = {
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
         MEMORY: '__init__ fanout_cap_suspended cached_concrete_node',
+        CORE: 'change_log_locked',
         'reads, and flushes the node it creates; see its comment': 'node',
         READS: 'resolve_node_ids check_reachable_by_id direct_edge_exists_by_id '
                'check_reachable lookup_reachable lookup_reverse'},
     'graphindex.id_map': {READS: 'numbers_of'},
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
-                 'note_edge_flips note_node_writes note_bulk_load watches_residues '
+                 'note_edge_flips note_node_writes note_bulk_load note_built heard_set watches_residues '
                  'note_residue_writes note_implicit'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
@@ -719,7 +720,7 @@ UNDECORATED = {
     'graphindex.outbox': {
         'outbox rows are Core inserts, never pending':
             'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
-            'write_snapshot_marker'},
+            'write_snapshot_marker change_log_is_on'},
     'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '

@@ -91,7 +91,9 @@ def stored_pairs(session: Session, store_id: str) -> Iterator[StoredPair]:
 
     **To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL**, and end it
     when the copy is done. No lock is taken then, so writers carry on, also on a hot standby,
-    and ``outbox_watermark`` read in the same transaction is of the same snapshot. On SQLite
+    and ``outbox_watermark`` read in the same transaction (for a follower of the change log,
+    which is off unless ``zanzibar.store.set_change_log`` turned it on) is of the same
+    snapshot. On SQLite
     only in WAL mode can a writer commit while the pairs are read; without it writers wait,
     and may get "database is locked". Do not
     give such a session to a ``Store``, which takes READ COMMITTED only.

@@ -15,9 +15,12 @@ your tuples.** The tables of 0.1.x are left as they are.
    store. Opening a store that is not built raises {py:exc}`zanzibar.IndexNotBuilt`. Where
    `index_store_id` differs from `source_store_id` in the old `zanzibar_index_cursor`, write
    `build_index(session, source_id, index_store_id=index_id)` instead, or you build an empty index
-   and everybody is denied. On PostgreSQL the role that builds needs `UPDATE` on the sequence of
-   `zanzibar_delta_outbox_v2`.
+   and everybody is denied.
 3. Start.
+
+**The graph index's change log (the outbox) is off by default.** Nothing to do unless code of
+yours reads it: turn it on with {py:func}`zanzibar.store.set_change_log`, for each store, and
+take a new copy. See [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself).
 
 If you drive the graph index yourself:
 {py:meth}`zanzibar.graphindex.DeltaProcessor.run_cascade` no longer reads the delta outbox. Its

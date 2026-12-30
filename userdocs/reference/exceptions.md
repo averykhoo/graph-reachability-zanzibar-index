@@ -117,7 +117,7 @@ print(issubclass(zanzibar.UnprovenExtensionWarning, UserWarning))  # -> True
 | {py:exc}`~zanzibar.LookupNotFresh` | a `lookup` / `lookup_reverse` carrying an `at_least` token while the index is behind the token. Run `catch_up()` and retry. |
 | {py:exc}`~zanzibar.IndexStalled` | an untokened `lookup` / `lookup_reverse` while the index has recorded that it cannot advance. See [Recover a stalled index](../how-to/stall-recovery.md). |
 | {py:exc}`~zanzibar.WatermarkGap` | advancing the index would skip committed log rows (a concurrent commit not yet visible). Nothing was committed. Retryable: `refresh()` and retry. |
-| {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step. Only code that follows the outbox itself sees this. Take a new copy, in a session of its own that you end afterwards; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
+| {py:exc}`~zanzibar.SnapshotRequired` | the change outbox is read from a position before the index was built or rebuilt in one step, or before the change log was switched on or off. Only code that follows the outbox itself sees this. Take a new copy, in a session of its own that you end afterwards; see [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself). |
 | {py:exc}`~zanzibar.InterruptedWrite` | a commit, or a further call, after a write on the same session did not finish: cut off by `KeyboardInterrupt`, `SystemExit` or another exception that is not an `Exception`, or a cascade, `advance_index` or size-refused graph index write that raised part way. Nothing of it is stored. Call `session.rollback()` and make the whole write again. A `Store` rolls its own unfinished writes back by itself. |
 | {py:exc}`~zanzibar.GraphIndexOwnsWrites` | a {py:class}`~zanzibar.store.bitmap.BitmapStore` is asked to write to a store id that a graph index follows. Nothing is changed. Write through the {py:class}`~zanzibar.Store`. To add an index to a store of bitmaps, build it before you open the `Store`; see [Add a graph index to a store of bitmaps](../how-to/bitmap-store.md#add-a-graph-index-to-a-store-of-bitmaps). |
 | {py:exc}`~zanzibar.StaleCursor` | {py:meth}`BitmapStore.lookup_page <zanzibar.store.bitmap.BitmapStore.lookup_page>` is asked for the next page of a listing, and the store was rebuilt since the page before. Start the listing again, without a cursor. |
@@ -537,11 +537,13 @@ print(missing_id)  # -> 'no-such-store'
 
    Bases: :py:exc:`zanzibar.ZanzibarError`, :py:exc:`RuntimeError`
 
-   The change outbox was read from a position before a build of the index in one step
-   (:py:func:`~zanzibar.store.build_index`, :py:func:`~zanzibar.store.rebuild_index`). Such a
-   build does not list the pairs it stored or threw away, so a copy that follows the outbox
-   would keep a revoked pair. Throw the copy away and take a new one, in a session of its own
-   (REPEATABLE READ on PostgreSQL), and end that session when the copy is done.
+   The change log (outbox) was read from a position before a build of the index in one step
+   (:py:func:`~zanzibar.store.build_index`, :py:func:`~zanzibar.store.rebuild_index`), or
+   before the log was switched on or off (:py:func:`~zanzibar.store.set_change_log`). It does
+   not list what the build stored or threw away, nor what changed while the log was off, so a
+   copy that follows the outbox would keep a revoked pair. Throw the copy away and take a new
+   one, in a session of its own (REPEATABLE READ on PostgreSQL), and end that session when the
+   copy is done.
 
    .. py:attribute:: store_id
       :type: str
@@ -556,7 +558,7 @@ print(missing_id)  # -> 'no-such-store'
    .. py:attribute:: built_at
       :type: int
 
-      The outbox position of the newest build.
+      The outbox position of the newest such build or switch.
 
 .. py:exception:: zanzibar.SetEngineStateLost
 

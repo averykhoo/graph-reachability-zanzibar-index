@@ -19,10 +19,19 @@ import pytest
 from zanzibar.graphindex import stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
 from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
+from tests.changelog import change_log, fresh_database_has_log
 from tests.parity import ParityEngine
 from tests.scenarios import SCENARIOS
 from tests.test_wildcard_property import _candidate_raw_tuples, OBJECT_WC
 from tests.wildcard_helpers import lose_pair, make_wildcard_index, plant_pairs
+
+
+@pytest.fixture(autouse=True, params=[True, False], ids=['log-on', 'log-off'])
+def _with_and_without_the_change_log(request):
+    """Every test here runs with the change log on and as shipped, off."""
+    with change_log(request.param):
+        assert fresh_database_has_log() == request.param
+        yield
 
 
 # ---------------------------------------------------------------------------

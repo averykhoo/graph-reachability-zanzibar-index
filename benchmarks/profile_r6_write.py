@@ -51,6 +51,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from sqlmodel import select
 
+from zanzibar.store import set_change_log     # imported first: create_all makes its tables
+
 from benchmarks import scale_bench as sb
 from benchmarks._harness import build_graph
 from benchmarks.profile_r6 import (StmtCounter, _banner, _ctxmgr_entries, _find,
@@ -77,7 +79,7 @@ def target_paranoia(scale, commit_every):
 
     def work():
         return build_graph(spec['schema'], spec['shapes'], tuples,
-                           paranoia=True, commit_every=commit_every)
+                           paranoia=True, commit_every=commit_every, change_log=True)
 
     (widx, ntup), stats, table = _profile(work)
     rows = _rows(stats)
@@ -147,7 +149,9 @@ def _fresh_paranoid_graph(spec):
     from tests.wildcard_helpers import make_wildcard_index
     from zanzibar.schema import parse_openfga_schema
     ruleset = parse_openfga_schema(spec['schema'], object_wildcard_shapes=spec['shapes'])
-    return make_wildcard_index(ruleset.schema_info, store_id='par', paranoia=True)
+    session, widx = make_wildcard_index(ruleset.schema_info, store_id='par', paranoia=True)
+    set_change_log(session, 'par', True)        # I10 and the outbox check are measured
+    return session, widx
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +167,7 @@ def target_graph_write(scale):
     from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
     ruleset = parse_openfga_schema(spec['schema'], object_wildcard_shapes=spec['shapes'])
     session, widx = make_wildcard_index(ruleset.schema_info, store_id='gw', paranoia=False)
+    set_change_log(session, 'gw', True)         # the rows are counted below
     print(f'  dataset: {len(tuples):,} raw tuples;  compiled boolean plans: '
           f'{bool(ruleset.compiled and ruleset.compiled.plans)}')
 
@@ -242,12 +247,10 @@ def _cascade_fixture(spec, scale, incr):
 def _cascade_cycles(widx, ruleset, proc, extra, on_cascade=None):
     """`incr` write + run_cascade + commit cycles — the path
     `tests/test_matrix.py::GraphBackend.apply` uses (synchronous v1)."""
-    from zanzibar.graphindex.outbox import outbox_watermark
     from zanzibar.schema import Entity, RelationalTriple
     session = widx.idx.session
     n = 0
     for raw in extra:
-        wm = outbox_watermark(session, widx.idx.store_id)
         sp = Ellipsis if raw[0] == '...' else raw[0]
         tr = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         for d in ruleset.apply(tr):
@@ -256,7 +259,7 @@ def _cascade_cycles(widx, ruleset, proc, extra, on_cascade=None):
                            d.object.type, d.object.name)
         if on_cascade is not None:
             on_cascade()
-        proc.run_cascade(wm)
+        proc.run_cascade()
         if on_cascade is not None:
             on_cascade()
         session.commit()

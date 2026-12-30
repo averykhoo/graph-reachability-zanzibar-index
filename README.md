@@ -575,7 +575,7 @@ over the candidate universe into reference lookups.
 | write | O(closure delta) — materialises transitive edges + bridges; derived relations add the reconcile cascade (see below) | O(1) — append a raw tuple, update three in-memory maps |
 | `check` | O(1): one edge-probe SQL statement (≤4 keys); derived relations: edge probe + residue (≤2 point reads) | O(schema depth × topology), memoized per query |
 | booleans (`and` / `but not`) | ✓ derived predicates (stratified IVM) | ✓ |
-| deltas (`PermissionDelta`) | ✓ (transactional outbox, `src/zanzibar/graphindex/outbox.py`) — including derived relations | ✗ (returns `[]`) |
+| deltas (`PermissionDelta`) | ✓ (transactional outbox, `src/zanzibar/graphindex/outbox.py`, off unless `set_change_log` turns it on) — including derived relations | ✗ (returns `[]`) |
 | storage | derived closure edges (+ derived edges & one residue row per (object, boolean relation)) | raw tuples only (ground truth) |
 
 ### Set representation (`SetOps`)

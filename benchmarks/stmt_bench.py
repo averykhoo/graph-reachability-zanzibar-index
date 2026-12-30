@@ -5,7 +5,7 @@ Unlike ``scale_bench.py`` / ``set_engine_bench.py`` -- which drive
 ``build_set`` / ``build_graph`` harness paths and thereby BYPASS the composition
 layer entirely -- this bench drives a live ``store.Store`` (sync
 schedule), so every P12 composition round-trip (log INSERT, ``_lock_store``, cursor
-refresh, ``log_rows`` re-read, ``outbox_watermark``, cursor UPDATE, cascade) is on
+refresh, ``log_rows`` re-read, cursor UPDATE, cascade) is on
 the measured path.
 
 The honest primary metric is **SQL statements per operation** (deterministic,
@@ -60,7 +60,7 @@ class StmtCounter:
     (SELECT/INSERT/UPDATE/DELETE), occurrences of ``FOR UPDATE`` in the text, and --
     for SELECTs -- the first table named after ``FROM`` (so we can attribute the
     ``_lock_store`` re-takes on ``store``, the ``log_rows`` read on
-    ``tuple_log``, and the ``outbox_watermark`` read on ``delta_outbox``)."""
+    ``tuple_log``). The change log is off, so ``delta_outbox`` shows none."""
 
     def __init__(self) -> None:
         self.n = 0
@@ -123,7 +123,7 @@ type doc
 
 # (b) Boolean: can_view is a derived predicate (viewer BUT NOT blocked), so the
 #     schema compiles derived plans -> proc is non-None -> the cascade + outbox
-#     path runs on every write, and ⑥ outbox_watermark is SELECTed per write.
+#     path runs on every write.
 BOOL_SCHEMA = '''
 type user
 type group
@@ -387,7 +387,7 @@ def render(name, r):
     lines.append('|---|--:|---|')
     lines.append(f'| store | {_fromline(add, "zanzibar_store_v2")} | (2)+(3) `_lock_store` re-takes (predict 1+K) |')
     lines.append(f'| tuple_log | {_fromline(add, "zanzibar_tuple_log")} | (5) `log_rows` (predict 1) |')
-    lines.append(f'| delta_outbox | {_fromline(add, "zanzibar_delta_outbox_v2")} | (6) `outbox_watermark` (boolean only, predict 1) |')
+    lines.append(f'| delta_outbox | {_fromline(add, "zanzibar_delta_outbox_v2")} | the change log, off here (predict 0) |')
     lines.append(f'| index_cursor | {_fromline(add, "zanzibar_index_cursor_v2")} | (4) cursor refresh (predict 1) |')
     lines.append(f'| node | {_fromline(add, "zanzibar_node_v2")} | index node resolution |')
     lines.append(f'| reach_out | {_fromline(add, "zanzibar_reach_out_v2")} | index closure work |')

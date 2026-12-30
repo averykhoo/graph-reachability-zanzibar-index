@@ -163,11 +163,13 @@ _EXPECTED_ALL = {
     'zanzibar.graphindex': {
         'ReachabilityIndex', 'WildcardIndex', 'LookupResult', 'Node', 'IndexStore',
         'outbox_watermark', 'prune_outbox', 'stored_pairs', 'StoredPair',
-        'DeltaProcessor'},   # DeltaProcessor: TK153 F8, 2026-10-17
+        'DeltaProcessor',    # DeltaProcessor: TK153 F8, 2026-10-17
+        'change_log_metadata'},                           # TK-404, 2026-12-30
     'zanzibar.store': {
         'Store', 'ExpandResult', 'TupleSource', 'build_index', 'rebuild_index', 'save_schema',
         'SchemaRecord', 'TupleLog', 'PARANOIA_ENV_VAR', 'BuildReport',
-        'open_set_engine'},   # TK164, 2026-10-23: SetEngine's SchemaMismatch names it
+        'open_set_engine',    # TK164, 2026-10-23: SetEngine's SchemaMismatch names it
+        'set_change_log'},    # TK-404, 2026-12-30
 }
 # TK164 (2026-10-23): no subpackage lists an exception or warning in ``__all__`` any more
 # (``tests/test_tk164_public_surface.py`` pins the rule); these were dropped and must

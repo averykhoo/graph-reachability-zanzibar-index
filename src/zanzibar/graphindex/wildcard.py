@@ -622,7 +622,7 @@ class WildcardIndex:
         # The write call holds the store lock: the existence probes below are
         # check-then-act on ref-counted bridge edges (blind-audit C2).
         with self.idx._write_call() as m:
-            # TK3: a backfill writes bridges and middles, which emit outbox rows the
+            # TK3: a backfill writes bridges and middles, which flip pairs the
             # derived relations must see. Before the first write, fail-closed.
             _note_cascade_owed(self, 'WildcardIndex.backfill')
             info = self.schema_info
@@ -955,7 +955,7 @@ class WildcardIndex:
                 f'instead -- RuleSet.apply + remove_tuple, then run_cascade)')
 
         # TK3: every refusal above changed nothing; from here the removal retires edges
-        # (and emits outbox rows), so a boolean-schema transaction owes a cascade. Armed
+        # (and flips pairs), so a boolean-schema transaction owes a cascade. Armed
         # on purpose for every admitted remove_node: the fences above prove some shapes
         # stale, not the rest exact (decision: docs/tk3-cascade-ran-mark-2026-10-22.md
         # sec 4.2).

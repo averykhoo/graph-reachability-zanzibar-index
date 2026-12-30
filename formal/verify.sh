@@ -783,7 +783,9 @@ MIN_CONF_ALL=1297
 # RAISED 2026-12-29 (TK-372 step S10) by one: tests/test_tk372_old_index_refused.py runs the delete statements for
 #   the 0.1.x tables with foreign keys enforced. `pytest tests/ -q --collect-only` -> 8510.
 # RAISED 2026-12-30 (TK-404 step 2) by tests/test_tk404_change_seq.py: 8563 -> 8597.
-MIN_TESTS_ALL=8597
+# RAISED 2026-12-30 (TK-404 step 3): 8597 -> 8666: tests/test_tk404_change_log.py (29 without a server),
+#   test_tk404_change_log_on.py (1), and the matrix and the ParityEngine tests run with the log off too (21 and 18).
+MIN_TESTS_ALL=8666
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -924,8 +926,10 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   all holding a connection.
 # RAISED 2026-12-30 (TK-404 step 1 last round): three tests in tests/test_tk404_cascade_memory.py, all holding a connection.
 # RAISED 2026-12-30 (TK-404 step 2) by tests/test_tk404_change_seq.py: 34 collected, all 34 held a connection.
-MIN_PG_ALL=3084
-MIN_PG_ON_SERVER=2472
+# RAISED 2026-12-30 (TK-404 step 3) by tests/test_tk404_change_log.py: 31 collected with a server, all 31 held a
+#   connection (PostgreSQL 16).
+MIN_PG_ALL=3115
+MIN_PG_ON_SERVER=2503
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

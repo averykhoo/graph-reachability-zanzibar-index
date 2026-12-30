@@ -49,6 +49,10 @@ index's pair sets add four `zanzibar_reach_*` tables (not wired in yet).
 20 -> 22, and sixteen -> eighteen for a `Store` user, on 2026-12-27 (TK-382, deliberate): the
 reverse index of a set store adds `zanzibar_residue_by_subject_v2` and `zanzibar_residue_star_v2`.
 
+2026-12-30 (TK-404): the change log's table is in its own metadata, `change_log_metadata`, so
+`create_all` of `SQLModel.metadata` makes fifteen for a `Store` user; the library still
+declares twenty.
+
 22 -> 20, and eighteen -> sixteen for a `Store` user, on 2026-12-29 (TK-372, deliberate): the
 row tables `zanzibar_edge_v2` and `zanzibar_residue_ref_v2` are deleted. The named keys of S7 went
 with the edge table; no foreign key of the library is named now.
@@ -66,6 +70,7 @@ from sqlmodel import SQLModel, UniqueConstraint
 import zanzibar.bitmapengine.models as bm_models
 import zanzibar.store.models as cs_models
 import zanzibar.graphindex.models as gi_models
+from zanzibar.graphindex import change_log_metadata
 import zanzibar.setengine.models as se_models
 
 PREFIX = "zanzibar_"
@@ -88,7 +93,9 @@ def test_the_library_declares_exactly_twenty_tables():
     names = sorted(t.name for t in _library_tables())
     assert len(names) == 20, names
     registered = {n for n in SQLModel.metadata.tables if n.startswith(PREFIX)}
-    assert registered == set(names)
+    assert list(change_log_metadata.tables) == ['zanzibar_delta_outbox_v2']
+    assert registered.isdisjoint(change_log_metadata.tables)
+    assert registered | set(change_log_metadata.tables) == set(names)
 
 
 def test_every_table_and_named_constraint_is_prefixed():
@@ -111,7 +118,7 @@ def _run(code: str) -> subprocess.CompletedProcess:
                           timeout=120)
 
 
-def test_a_store_user_still_gets_exactly_sixteen_tables():
+def test_a_store_user_still_gets_exactly_fifteen_tables():
     """The bitmap engine is opt-in: only `zanzibar.store.bitmap` imports it, and nothing imports
     that, so `create_all` in an application that never does makes no `zanzibar_bm_*` table."""
     r = _run("""
@@ -121,7 +128,7 @@ def test_a_store_user_still_gets_exactly_sixteen_tables():
         print(len(names), names)
         """)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith("16 ") and "zanzibar_bm_" not in r.stdout, r.stdout
+    assert r.stdout.startswith("15 ") and "zanzibar_bm_" not in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("table", ["zanzibar_node_v2", "zanzibar_store_v2", "zanzibar_tuple_log"])

@@ -1,7 +1,7 @@
 """One write of the graph index, worked out in memory and sent to the database once.
 
 ``Overlay`` holds the rows one write call has read and the rows it has changed: closure pairs,
-nodes, residues and outbox rows. Every read of the write goes through it, so the write sees its
+nodes, residues and, where the change log is on, outbox rows. Every read of the write goes through it, so the write sees its
 own changes although the database has not got them yet. When the call ends, everything goes out
 in a few statements, one for each kind of row and change, whatever the number of rows.
 
@@ -42,8 +42,8 @@ from sqlmodel import Session
 from zanzibar._interrupt import poison
 
 from . import core, pairwrites, residuesets, unheard
-from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
-                         note_residue_writes, watches_residues)
+from .invariants import (InvariantViolation, heard_set, note_edge_flips, note_implicit,
+                         note_node_writes, note_residue_writes, watches_residues)
 from .models import DeltaOutbox, IndexEntity, Node, Residue
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
@@ -159,10 +159,12 @@ def _before_commit(session: Session) -> None:
 
 
 @contextmanager
-def write_call(session: Session, store_id: str, *, hears: bool = True) -> Iterator[Overlay]:
+def write_call(session: Session, store_id: str, *, hears: bool = True,
+               log: bool = False) -> Iterator[Overlay]:
     """The overlay of one write call, sent when the ``with`` block ends. The
     caller holds the store lock and has asked ``opened`` first. ``hears``: its flips are
-    kept for a cascade (``unheard``)."""
+    kept for a cascade (``unheard``). ``log``: the store's change log is on, so they are
+    also written there."""
     if session.new or session.dirty or session.deleted:
         session.flush()                          # what is read below must see these rows
     if _LISTENS not in session.info:
@@ -170,7 +172,7 @@ def write_call(session: Session, store_id: str, *, hears: bool = True) -> Iterat
         event.listen(session, 'before_commit', _before_commit, insert=True)
         session.info[_LISTENS] = True
     m = Overlay(session, store_id)
-    m.hears = hears
+    m.hears, m.log = hears, log
     overlays = session.info.setdefault(_OVERLAYS, {})
     overlays[store_id] = m
     try:
@@ -243,6 +245,7 @@ class Overlay:
         self.flips: list[tuple[int, int, bool]] = []
         self.fed = 0                                     # flips given to ``unheard``
         self.hears = True                                # a cascade can ask for them
+        self.log = False                                 # the change log is on
         # -- state --
         self.torn = False                                # cut off inside one change of memory
         self.partial = False                             # an edge is not finished
@@ -1050,7 +1053,8 @@ class Overlay:
         new = self.flips[self.fed:]
         if new and self.hears:
             self.know(i for s, o, _ in new for i in (s, o))
-            unheard.add(self.session, self.store_id, new, self._named)
+            unheard.add(self.session, self.store_id, new, self._named,
+                        heard_set(self.session, self.store_id))
         self.fed = len(self.flips)
 
     def hear(self) -> Iterator[list[unheard.Heard]]:
@@ -1091,7 +1095,8 @@ class Overlay:
         self.torn = True                                 # until all of it is there
         with self.ours():
             # An outbox row names its two nodes: read before one of them is deleted below.
-            self.know(i for s, o, _ in self.flips for i in (s, o))
+            if self.log:
+                self.know(i for s, o, _ in self.flips for i in (s, o))
             self._feed()                # whatever becomes of the rows: a cascade hears them
             self._send_edges()
             self._send_records()
@@ -1233,8 +1238,9 @@ class Overlay:
             self.dead_keys.clear()
 
     def _send_flips(self) -> None:
-        core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
-                         [(self.store_id, *self._flip(*f)) for f in self.flips])
+        if self.log:
+            core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
+                             [(self.store_id, *self._flip(*f)) for f in self.flips])
         self.flips.clear()
 
     def forget(self) -> None:

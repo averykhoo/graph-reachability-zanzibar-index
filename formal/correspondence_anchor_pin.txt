@@ -315,9 +315,9 @@ Spec/Semantics.lean::sem	lean:def	091bf2b0f5e3bd2c
 Spec/Semantics.lean::ttuLeaf	lean:def	7ea91b6de7633854
 Spec/Stratify.lean::exprRefs	lean:def	d844965482ee5e5c
 Spec/WellDef.lean::sem_fuel_stable	lean:theorem-statement	d6429c8ef34d016d
-formal/conformance/backends.py::GraphDriver.apply	py:function	9048e3889a945797
+formal/conformance/backends.py::GraphDriver.apply	py:function	6ebe459c951ee806
 formal/conformance/backends.py::checked_set_answers	py:function	2c09dc8bd20b8c5d
-formal/conformance/backends.py::graphindex_drive	py:function	de25cae9ba44503a
+formal/conformance/backends.py::graphindex_drive	py:function	41e7baedb315c97e
 formal/conformance/corpus.py::LEAF_RULE_WITNESSES	py:assign	a528777319b10c8b
 formal/conformance/corpus.py::TK126_SERVED_SCHEMAS	py:assign	607d9758b7faaac7
 formal/conformance/encode.py::_fold_binary	py:function	fa485bfc03bf6f90
@@ -362,7 +362,7 @@ src/zanzibar/_interrupt.py::run_owned	py:function	6b364f08c77d1418
 src/zanzibar/bitmap_lookup.py::IdMapTable	py:class-shell	a2b347a417582f50
 src/zanzibar/graphindex/blocks.py::evaluate	py:function	5827459e2aa97548
 src/zanzibar/graphindex/bulk_build.py::PairSetRows	py:class-shell	7fc3754aa174dfb2
-src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	2ea1b92452c78d7b
+src/zanzibar/graphindex/bulk_build.py::bulk_build	py:function	16b2db3b252e5f66
 src/zanzibar/graphindex/cascade_mark.py::CascadeNotRun	py:class-shell	0069c1c3e6ed0b14
 src/zanzibar/graphindex/cascade_mark.py::_cascade_check_waived	py:function	1ee0095e6db991ff
 src/zanzibar/graphindex/cascade_mark.py::clear	py:function	8705c132e7b84525
@@ -388,7 +388,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._add_edge_locked	py:function	
 src/zanzibar/graphindex/core.py::ReachabilityIndex._change_edges_from_unreached	py:function	111ef1fe95449a7d
 src/zanzibar/graphindex/core.py::ReachabilityIndex._check_path_counts	py:function	028338e9183d1a96
 src/zanzibar/graphindex/core.py::ReachabilityIndex._closure_region_counts	py:function	53ccd951cd108a1f
-src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	50bd113fe6f0e18f
+src/zanzibar/graphindex/core.py::ReachabilityIndex._lock_store	py:function	fc4d10c4db49fe65
 src/zanzibar/graphindex/core.py::ReachabilityIndex._node_facts	py:function	0f70546eb0a865f6
 src/zanzibar/graphindex/core.py::ReachabilityIndex._paths_below	py:function	103b7d016c523421
 src/zanzibar/graphindex/core.py::ReachabilityIndex._refuse_stray_family	py:function	87c0d4e07557211e
@@ -397,7 +397,7 @@ src/zanzibar/graphindex/core.py::ReachabilityIndex._remove_edge_locked	py:functi
 src/zanzibar/graphindex/core.py::ReachabilityIndex._require_live_nodes	py:function	4495819c438991f8
 src/zanzibar/graphindex/core.py::ReachabilityIndex._stored_node_ids	py:function	3db22fd85e493875
 src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching	py:function	0c4c08503c28cf73
-src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call	py:function	2ef59e93133ccfc0
+src/zanzibar/graphindex/core.py::ReachabilityIndex._write_call	py:function	332e3f343fc3f897
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge	py:function	05b88090a4e11751
 src/zanzibar/graphindex/core.py::ReachabilityIndex.add_edge_by_id	py:function	fe15bed7011b7b64
 src/zanzibar/graphindex/core.py::ReachabilityIndex.check_reachable	py:function	2d903075400ca5d5
@@ -412,8 +412,8 @@ src/zanzibar/graphindex/id_map.py::restart_id_map	py:function	96bc030e6f7d0b66
 src/zanzibar/graphindex/invariants.py::_check_derived_invariants	py:function	34dd47ea0709efe1
 src/zanzibar/graphindex/invariants.py::_check_outbox_sanity	py:function	bc27417a96d51667
 src/zanzibar/graphindex/invariants.py::_check_residue_rows	py:function	91988f253e5a2d37
-src/zanzibar/graphindex/invariants.py::check_invariants	py:function	a7db3b34c7e17b59
-src/zanzibar/graphindex/models.py::DeltaOutbox	py:class-shell	31d5f42bbc90d394
+src/zanzibar/graphindex/invariants.py::check_invariants	py:function	4efb56943c9e36d3
+src/zanzibar/graphindex/models.py::DeltaOutbox	py:class-shell	f20cf83e65b14e6c
 src/zanzibar/graphindex/models.py::Node	py:class-shell	30948308cdb8ac5c
 src/zanzibar/graphindex/models.py::Residue	py:class-shell	d324209c2c829e88
 src/zanzibar/graphindex/outbox.py::drain_deltas	py:function	d7b517a9c8fb4034
@@ -421,9 +421,9 @@ src/zanzibar/graphindex/outbox.py::outbox_rows	py:function	c211c3adc4b1aba3
 src/zanzibar/graphindex/outbox.py::outbox_watermark	py:function	b1cf76ad7df43ff6
 src/zanzibar/graphindex/overlay.py::Overlay	py:class-shell	b73b452d8f98f7f1
 src/zanzibar/graphindex/overlay.py::Overlay._add	py:function	ea1151de4f56b605
-src/zanzibar/graphindex/overlay.py::Overlay._feed	py:function	56a07821310d897f
+src/zanzibar/graphindex/overlay.py::Overlay._feed	py:function	acb76f34ff3b2b25
 src/zanzibar/graphindex/overlay.py::Overlay._name_entities	py:function	097c8524b2979ae5
-src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	2b3035d0a6cb2ca8
+src/zanzibar/graphindex/overlay.py::Overlay._send_flips	py:function	b27fe9ac70b64930
 src/zanzibar/graphindex/overlay.py::Overlay._send_records	py:function	73838373e120a90b
 src/zanzibar/graphindex/overlay.py::Overlay._set	py:function	331bb2b7633a0acc
 src/zanzibar/graphindex/overlay.py::Overlay.change_block	py:function	73e70bfcf0394a4a
@@ -434,7 +434,7 @@ src/zanzibar/graphindex/overlay.py::Overlay.kill	py:function	4b39fbb3eeb0b4e2
 src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4ec
 src/zanzibar/graphindex/overlay.py::Overlay.read_block	py:function	106420d575b9b1c9
 src/zanzibar/graphindex/overlay.py::Overlay.read_into	py:function	6229ffe46089064c
-src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	3c801507d681bf32
+src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	cef5c4a869db258a
 src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	e17b06a2f9c3138a
 src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab746
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
@@ -514,7 +514,7 @@ src/zanzibar/graphindex/residuesets.py::Collected	py:class-shell	dfe4615bec58808
 src/zanzibar/graphindex/residuesets.py::apply	py:function	6161b2f2b9c34362
 src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	e4acb85d48d71e24
 src/zanzibar/graphindex/residuesets.py::recorders	py:function	2737271f4454178f
-src/zanzibar/graphindex/unheard.py::Unheard.add	py:function	a9bb94515daacc93
+src/zanzibar/graphindex/unheard.py::Unheard.add	py:function	9859e3943ab99938
 src/zanzibar/graphindex/unheard.py::_give_back	py:function	9c17ac3bd8bded59
 src/zanzibar/graphindex/unheard.py::drain	py:function	75caaaf37cdf03f1
 src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:function	520890fa22657d40
@@ -676,8 +676,9 @@ src/zanzibar/store/_store.py::Store.catch_up	py:function	ea34c02f7e0fa70d
 src/zanzibar/store/apply.py::_apply_row	py:function	360a805d953656a6
 src/zanzibar/store/apply.py::advance_index	py:function	6e08338adaed0693
 src/zanzibar/store/bitmap.py::BitmapStore.verify	py:function	879320364dfa86c1
-src/zanzibar/store/build.py::_materialise	py:function	7f41119bff368020
+src/zanzibar/store/build.py::_materialise	py:function	953a700773a57a9e
 src/zanzibar/store/build.py::rebuild_index	py:function	4b77a2a54c8d590e
+src/zanzibar/store/build.py::set_change_log	py:function	332f8fe2d41814fd
 src/zanzibar/store/source.py::TupleSource._lock_source	py:function	575de1196b99d316
 src/zanzibar/store/source.py::TupleSource.catch_up_evaluator	py:function	264cac2fa76eb80e
 src/zanzibar/store/source.py::TupleSource.undo_last_admission	py:function	73460b05a16f2e50

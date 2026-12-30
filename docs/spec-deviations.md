@@ -29,12 +29,31 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-30 — the outbox is a per-store setting, off by default
+
+**What changed.** The boolean spec (§4) has every reachability flip insert an outbox row. Now
+`src/zanzibar/graphindex/overlay.py::Overlay._send_flips` writes rows only for a store whose
+`zanzibar_store_v2.change_log` is on (`src/zanzibar/store/build.py::set_change_log`; the
+statement that takes the store lock returns it, `src/zanzibar/graphindex/core.py::lock_store_row`).
+The table has its own metadata (`src/zanzibar/graphindex/models.py::change_log_metadata`) and a
+database that never had a log on has no table. Each switch writes a `SNAPSHOT` row, except a first
+switch on of an empty index. With the log off the full paranoia tier holds the pairs the writes
+changed against the pairs the cascade's memory took in (`closure flip not reported to the
+cascade`), and I10 is not checked.
+
+**Why.** DEC-49 (owner): the log was about 63 million rows for one grant on full Jira.
+
+**Limits.** A follower of a log that was switched off reads empty lists after its one
+`SnapshotRequired`; no check was built for that (owner, 2026-12-29). Pins, with the sabotages:
+`tests/test_tk404_change_log.py`.
+
 ## 2026-12-30 — the cascade hears what changed from memory, not from the outbox
 
 **What changed.** The boolean spec has the cascade read the outbox by keyset pagination from the
 transaction's starting watermark. `src/zanzibar/graphindex/processor.py::DeltaProcessor.run_cascade` now takes
 what its transaction wrote from a per-`Session` set in memory (`src/zanzibar/graphindex/unheard.py::drain`). The
-outbox rows are still written; the watermark argument is ignored.
+outbox rows are still written where the log is on (the entry above); the watermark argument is
+ignored.
 
 **Why.** Step 1 of TK-404: the cascade must not depend on rows that a later step may not write.
 

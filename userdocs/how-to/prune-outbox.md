@@ -1,13 +1,40 @@
 # Prune the change outbox
 
-Every write that changes the graph index adds rows to the `zanzibar_delta_outbox_v2` table,
-one for each pair of things whose connection appeared or disappeared. A build of the whole
-index in one step (`build_index`, `rebuild_index`) adds a single `SNAPSHOT` row. The library
-never deletes any of them. This guide shows how to delete the ones that are no longer needed, so that
-the table stops growing.
+The graph index can keep a change log (the outbox), the `zanzibar_delta_outbox_v2` table: one
+row for each pair of things whose connection appeared or disappeared, for code of yours that
+follows the index. **It is off unless you turn it on**, and a database where no store ever had
+it on does not have the table. The library itself needs none of its rows. While it is on, every
+write that changes the index adds rows, a build of the whole index in one step (`build_index`,
+`rebuild_index`) adds a single `SNAPSHOT` row, and the library never deletes any of them. This
+guide shows how to turn the log on, delete the rows that are no longer needed, and follow it.
 
-Nothing calls this for you. Run it yourself from time to time, for example from a
+Nothing prunes it for you. Run it yourself from time to time, for example from a
 scheduled job.
+
+## Turn the log on
+
+Call {py:func}`zanzibar.store.set_change_log` once for each store you want to follow, in a
+session of its own or one with nothing pending; it commits. The store's graph index must exist,
+so open the `Store` or build the index first. The setting is stored in the database, and every
+writer of the store follows it from its next write. Switching waits for a write or a build in
+flight.
+
+`create_all` does not make the log's table: the first switch on does. If you use Alembic, add
+the log's metadata beside SQLModel's, or autogenerate offers to drop the table:
+
+```python
+# not run: this belongs in your Alembic env.py
+from sqlmodel import SQLModel
+from zanzibar.graphindex import change_log_metadata
+
+target_metadata = [SQLModel.metadata, change_log_metadata]
+```
+
+The log does not list what the index held before it was on, or changed while it was off. So
+turning it on for a store that already has data, turning it off, and turning it on again each
+write one `SNAPSHOT` row, at which a follower must [take a new copy](#follow-the-outbox-yourself).
+After it is off it gets no more rows and a follower reads empty lists, although the index keeps
+changing; the table and its rows stay.
 
 ## Prune a store's outbox
 
@@ -19,6 +46,7 @@ from pathlib import Path
 from sqlmodel import SQLModel, Session, create_engine, text
 from zanzibar import Store
 from zanzibar.graphindex import outbox_watermark, prune_outbox
+from zanzibar.store import set_change_log
 
 SCHEMA = """
 model
@@ -37,6 +65,8 @@ engine = create_engine("sqlite:///prune-outbox.db")
 SQLModel.metadata.create_all(engine)
 
 store = Store(Session(engine), "my-app", schema=SCHEMA)
+with Session(engine) as session:
+    set_change_log(session, "my-app", True)                # off until you say so
 store.add_tuple("user:alice", "member", "group:eng")
 store.add_tuple("group:eng#member", "viewer", "doc:roadmap")
 store.add_tuple("user:bob", "member", "group:eng")

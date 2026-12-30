@@ -25,8 +25,11 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox_v2', 'zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
 ```
+
+The change log's table, `zanzibar_delta_outbox_v2`, is not among them: it is off by default,
+and {py:func}`zanzibar.store.set_change_log` creates it when you first turn it on for a store.
 
 The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
 
@@ -64,7 +67,7 @@ migrations.
 | `zanzibar_tuple_log` | every accepted write, as an `ADD` or `REMOVE` row. A row's `id` is the freshness token the write returned. The source of truth; rows are never updated or deleted. | every write, permanently |
 | `zanzibar_relation_tuple` | the tuples that are currently stored | with the live tuples |
 | `zanzibar_index_cursor_v2` | one row per graph index: the last log id it has applied, and the stall marker when it cannot apply the next row | per store |
-| `zanzibar_store_v2` | one row per graph index store id, with `change_seq`, which every write of the index moves | per store |
+| `zanzibar_store_v2` | one row per graph index store id, with `change_seq`, which every write of the index moves, and `change_log`, whether the change log is on | per store |
 | `zanzibar_node_v2` | the graph index's nodes: an entity, a userset or a relation on an object | with the index |
 | `zanzibar_reach_out_v2` | the graph index's precomputed reachability: for a subject and a run of 4,096 node ids, the set of nodes it reaches | with the index |
 | `zanzibar_reach_in_v2` | the same from the other end, with the reference counts: for an object and a run of 65,536 node ids, the set of nodes that reach it | with the index |
@@ -75,7 +78,7 @@ migrations.
 | `zanzibar_residue_star_v2` | the objects whose relation a wildcard grants, as sets | with the index |
 | `zanzibar_index_entity_v2` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation_v2` | one row per graph index store id: which numbering the integers belong to | per store |
-| `zanzibar_delta_outbox_v2` | a row for every change in reachability, for code of yours that follows the index and for the `"full"` / `"fixpoint"` runtime checks. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
+| `zanzibar_delta_outbox_v2` | the change log, only where it was turned on: a row for every change in reachability, for code of yours that follows the index. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write while on, until pruned |
 | `zanzibar_bm_store` | bitmap store: one row per store, with the format of its bitmaps and how far in the tuple log they are | per store |
 | `zanzibar_bm_entity` | bitmap store: a number for each entity name. Only a rebuild drops rows. | per name |
 | `zanzibar_bm_subj` | bitmap store: for a subject and a relation, the set of objects, compressed | with the live tuples |
@@ -86,7 +89,7 @@ the source data. The `zanzibar_bm_*` tables are the bitmap store's and can be bu
 them ({py:func}`zanzibar.store.bitmap.build_bitmap_view`). Everything else is the graph index,
 which can be built again too ({py:func}`zanzibar.store.rebuild_index`).
 
-Nothing prunes `zanzibar_delta_outbox_v2` for you; prune it with
+Nothing prunes `zanzibar_delta_outbox_v2` for you; [prune it](../how-to/prune-outbox.md) with
 {py:func}`zanzibar.graphindex.prune_outbox`. The tuple log is not compacted.
 
 The row classes behind some of these tables are public, for reading:
@@ -106,7 +109,8 @@ close every `Store` and `BitmapStore` instance on that store id and stop lookups
 tables you have in one transaction. Most tables carry the id in `store_id`; `zanzibar_store_v2` holds it in `id`
 and `zanzibar_index_cursor_v2` in `index_store_id`. Four tables of sets carry no store id: they
 know a store by its nodes, so delete from them first, while the nodes are still there. Delete the
-graph index's rows before `zanzibar_store_v2`, which they reference. The SQL is yours to write and run; for example:
+graph index's rows before `zanzibar_store_v2`, which they reference. A database that never had the
+change log on has no `zanzibar_delta_outbox_v2`: leave that statement out. The SQL is yours to write and run; for example:
 
 ```sql
 -- the graph index

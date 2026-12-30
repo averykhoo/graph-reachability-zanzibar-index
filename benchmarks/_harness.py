@@ -19,6 +19,7 @@ from sqlmodel import Session, SQLModel, create_engine
 from zanzibar.setengine import SetEngine
 from zanzibar.setengine.setops import SetOps
 from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
+from zanzibar.store import set_change_log
 from tests.wildcard_helpers import make_wildcard_index
 
 
@@ -115,7 +116,8 @@ def build_set(schema: str, shapes, ops: SetOps, tuples, store_id: str = 'sb') ->
 
 
 def build_graph(schema: str, shapes, tuples, store_id: str = 'gb',
-                paranoia: bool = False, commit_every: int = 0) -> tuple[object, int]:
+                paranoia: bool = False, commit_every: int = 0,
+                change_log: bool = False) -> tuple[object, int]:
     """Load raw septuples into the graph index (WildcardIndex), routing each
     write through ``RuleSet.apply`` and running a boolean ``backfill()`` when the
     schema compiles derived predicates. Returns (widx, tuple_count).
@@ -136,6 +138,8 @@ def build_graph(schema: str, shapes, tuples, store_id: str = 'gb',
     from zanzibar.graphindex.processor import DeltaProcessor
     ruleset = parse_openfga_schema(schema, object_wildcard_shapes=shapes)
     session, widx = make_wildcard_index(ruleset.schema_info, store_id=store_id, paranoia=paranoia)
+    if change_log:
+        set_change_log(session, store_id, True)
     boolean = ruleset.compiled is not None and ruleset.compiled.plans
     if commit_every and boolean:
         raise ValueError('commit_every>0 is invalid on a boolean schema '

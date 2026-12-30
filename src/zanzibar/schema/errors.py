@@ -113,16 +113,18 @@ class StaleCursor(ZanzibarError, ValueError):
 
 
 class SnapshotRequired(ZanzibarError, RuntimeError):
-    """The change outbox was read from a position before a build of the index in one step.
-    Such a build does not list the pairs it stored or threw away, so a copy of the index that
-    follows the outbox cannot be brought up to date: a revoked pair would stay in it.
+    """The change log (outbox) was read from a position before a build of the index in one
+    step, or before the log was switched on or off. It does not list what the build stored or
+    threw away, nor what changed while the log was off, so a copy of the index that follows it
+    cannot be brought up to date: a revoked pair would stay in it.
 
     Throw the copy away and take a new one, in a session of its own (at REPEATABLE READ on
     PostgreSQL): read ``outbox_watermark(session, store_id)`` FIRST, then every pair of
     ``stored_pairs(session, store_id)`` (both are in ``zanzibar.graphindex``), end that
     session, and follow the outbox from that position.
     ``store_id`` is the store, ``after_id`` the position asked for, and ``built_at`` the
-    newest build's position in the outbox."""
+    position of the newest such build or switch in the outbox. After the log was switched off
+    it gets no more rows: a copy taken then is not brought up to date until it is on again."""
 
     def __init__(self, store_id: str, after_id: int, built_at: int):
         self.store_id = store_id
@@ -130,8 +132,9 @@ class SnapshotRequired(ZanzibarError, RuntimeError):
         self.built_at = built_at
         super().__init__(
             f'the outbox of store {store_id!r} cannot be read on from position {after_id}: the '
-            f'index was built in one step at position {built_at}, and such a build does not list '
-            f'its pairs. A copy kept from the outbox must be thrown away and taken again, in a '
+            f'index was built in one step, or its change log switched on or off, at position '
+            f'{built_at}, and the outbox does not list what changed there. A copy kept from the '
+            f'outbox must be thrown away and taken again, in a '
             f'session of its own (REPEATABLE READ on PostgreSQL): read '
             f'outbox_watermark(session, {store_id!r}), then every pair of '
             f'zanzibar.graphindex.stored_pairs(session, {store_id!r}), end that session, then '

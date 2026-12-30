@@ -24,17 +24,18 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete
+from sqlalchemy import delete, update
 from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import commit_owned
 from zanzibar.graphindex import Node, WildcardIndex, invariants
 from zanzibar.graphindex.bulk_build import bulk_build
-from zanzibar.graphindex.core import analyze_table
+from zanzibar.graphindex.core import analyze_table, lock_store_row
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
-from zanzibar.graphindex.invariants import raise_post_commit_violation
-from zanzibar.graphindex.models import IndexEntity, Residue
+from zanzibar.graphindex.invariants import note_built, raise_post_commit_violation
+from zanzibar.graphindex.models import (IndexEntity, IndexStore, Residue,
+                                        change_log_metadata)
 from zanzibar.graphindex.pairstore import delete_row_form
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.models import PAIR_TABLE_PREFIX, RESIDUE_SET_TABLES
@@ -279,11 +280,13 @@ def rebuild_index(session: Session, source_store_id: str, *,
     marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
     ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor
     row is reused, not recreated, and ``Store`` reads it as stored, so other instances see the
-    rebuild on their next read, as far as their transaction can see it. ``DeltaOutbox`` is left alone: its ids are a consumer cursor domain
-    (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it is unsafe on SQLite),
-    the old rows are drained, and the build appends above them. It does not list the pairs it
-    threw away, so anything of yours that follows the outbox gets ``SnapshotRequired`` at its
-    next read and must take a new copy.
+    rebuild on their next read, as far as their transaction can see it.
+
+    The change log setting is kept (``set_change_log``), and so are the log's rows: their ids
+    are a consumer cursor domain (see ``zanzibar.graphindex.outbox.prune_outbox`` for why
+    emptying the table is unsafe on SQLite), and the build appends above them. Where the log
+    is on, the build does not list the pairs it threw away, so anything of yours that follows
+    the outbox gets ``SnapshotRequired`` at its next read and must take a new copy.
 
     **A rebuild that fails before its commit changes nothing**: the old index and its stall
     marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a
@@ -359,6 +362,54 @@ def rebuild_index(session: Session, source_store_id: str, *,
         raise
 
 
+@own_autoflush(owns=True)
+def set_change_log(session: Session, store_id: str, on: bool) -> None:
+    """Switch the change log of the graph index ``store_id`` on or off, and commit. It is off
+    until this turns it on; the setting is stored with the index and every writer follows it.
+
+    While it is on, each write adds a row to ``zanzibar_delta_outbox_v2`` for every pair that
+    becomes reachable or stops being so (``drain_deltas``, ``outbox_rows``). The first switch
+    on creates that table; ``create_all`` does not. With Alembic, add
+    ``zanzibar.graphindex.change_log_metadata`` to ``target_metadata`` beside
+    ``SQLModel.metadata``, or autogenerate proposes to drop the table.
+
+    The log does not list what the index held or did while it was off. So switching it off,
+    and on for an index that is not empty or that had it on before, writes one ``SNAPSHOT``
+    row: a follower gets ``SnapshotRequired`` there and takes a new copy. Once it is off the
+    log simply gets no more rows, and a follower reads empty lists from then on. The table and
+    its rows stay. The same value again changes nothing.
+
+    Writers and builds of the store wait until the switch commits. Raises ``ValueError`` when
+    ``store_id`` has no graph index (open its ``Store`` or build it first)."""
+    validate_store_id(store_id)
+    require_session('set_change_log', session)
+    require_bool('set_change_log', 'on', on)
+    _require_clean_session(session, 'set_change_log')
+    try:
+        refuse_autocommit(session)           # or the marker and the switch commit apart
+        lock_source(session, store_id)       # LOCK ORDER in ``lock_source``
+        was = lock_store_row(session, store_id)
+        if was is None:
+            raise ValueError(f'store {store_id!r} has no graph index')
+        if was != on:
+            old_head = 0
+            if on:
+                change_log_metadata.create_all(session.connection())
+                old_head = _old_outbox_head(session)
+            # A first switch on of an empty index loses nothing; every other switch does.
+            if not on or old_head or outbox_watermark(session, store_id) or session.exec(
+                    select(Node.id).where(Node.store_id == store_id).limit(1)).first() is not None:
+                write_snapshot_marker(session, store_id, past=old_head)
+            store: Any = IndexStore.__table__      # type: ignore[attr-defined]
+            session.execute(update(store).where(store.c.id == store_id)
+                            .values(change_log=on))
+        commit_owned(session)
+        raise_post_commit_violation(session)
+    except Exception:
+        session.rollback()
+        raise
+
+
 def _clear_pair_sets(session: Session, index_store_id: str) -> None:
     """``PairSets.clear``. A database that lacks one of the set tables is refused
     (``TablesNotCreated``), before anything is deleted: the build writes into them, and a
@@ -398,8 +449,10 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
     restart_id_map(widx.idx)
     # A consumer of the 0.1.x outbox holds a position in it: the marker goes above the old head,
     # so that it gets SnapshotRequired here and not silence (TK-372 step S8).
-    old_head = _old_outbox_head(session)
-    if old_head or (not bulk and (replaces or outbox_watermark(session, index_store_id))):
+    log = widx.idx.change_log_locked()
+    old_head = _old_outbox_head(session) if log else 0
+    if log and (old_head or (not bulk and (replaces or
+                                           outbox_watermark(session, index_store_id)))):
         # A rebuild through the incremental constructor lists what it adds, not what was
         # thrown away. Without the marker an outbox reader would keep every pair the
         # rebuild dropped, a revoked one included. ``bulk_build`` writes its own. An empty
@@ -447,6 +500,7 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
             if proc is not None:
                 proc.backfill()
             widx.idx.cascade_hears = hears          # the caller is handed this index
+            note_built(session, index_store_id)
         constructor = 'incremental'
     # Bulk nodes pass by ``ReachabilityIndex.node``, which numbers the incremental ones.
     complete_id_map(widx.idx, bulk_loaded=True)

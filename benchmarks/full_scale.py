@@ -547,6 +547,13 @@ class Engine:
         return out
 
 
+def present(eng, tables: dict) -> dict:
+    """``tables`` less those this database does not have: the change log's, where it was never on."""
+    from sqlalchemy import inspect
+    there = set(inspect(eng).get_table_names())
+    return {t: whose for t, whose in tables.items() if t in there}
+
+
 class SetSide(Engine):
     freshness = 'one query for the log before each read, when other processes write (throughput; "caught up first")'
 
@@ -629,8 +636,14 @@ class GraphSide(Engine):
         return f'build_index, {store_build.build_index(session, STORE).constructor}'
 
     def pairs(self, mark=None):
+        """Counted from the change log, so None where the store has it off (the shipped default,
+        which a benchmark run keeps)."""
         from sqlalchemy import func, select
-        from zanzibar.graphindex.outbox import DeltaOutbox
+        from sqlmodel import Session
+        from zanzibar.graphindex.outbox import DeltaOutbox, change_log_is_on
+        with Session(self.session.get_bind()) as own:
+            if not change_log_is_on(own, STORE):
+                return None
         with self.session.get_bind().connect() as c:
             if mark is None:
                 return c.execute(select(func.max(DeltaOutbox.id)).where(DeltaOutbox.store_id == STORE)).scalar() or 0
@@ -937,7 +950,7 @@ class Stage:
         self.at('settle')
         settle = base.settle_db(eng)
         with eng.connect() as c:
-            rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t, whose in self.side.tables().items() if whose == 'engine'}
+            rows = {t: c.execute(text(f'select count(*) from {t}')).scalar_one() for t, whose in present(eng, self.side.tables()).items() if whose == 'engine'}
         more = dict(settings=base.db_settings(eng))
         self.emit('build', **more, how=how, cap_s=build_cap(self.a, 'build'), statements=self.stmts.n, rows=rows, wal_mb=None if wal is None else round(wal / 2**20, 1), settle_s=settle,
                   rss_before_mb=before, rss_peak_mb=base.proc_mb('VmHWM'), **spent)
@@ -953,7 +966,7 @@ class Stage:
                 if self.target.kind == 'sqlite':
                     c.execute(text('pragma wal_checkpoint(truncate)')).all()
             seconds = round(time.perf_counter() - t0, 2)
-        self.emit('disk', when=when, vacuum_s=seconds, **sizes(self.target, eng, self.side.tables()))
+        self.emit('disk', when=when, vacuum_s=seconds, **sizes(self.target, eng, present(eng, self.side.tables())))
 
     # -- opening ------------------------------------------------------------ #
 

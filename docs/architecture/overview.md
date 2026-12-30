@@ -80,7 +80,8 @@ src/zanzibar/graphindex/
   id_map.py              the numbers of the index's names (zanzibar_index_entity_v2), one
                          generation per build; lookup_bitmap answers in them
   cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it
-  outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
+  outbox.py              DeltaOutbox (the change log, off unless store/build.py::set_change_log
+                         turned it on): watermark / rows / drain_deltas / SNAPSHOT row
   invariants.py          I1-I13 checker, paranoia mode, delta-scoped verifier
   models.py              Store / Node / Residue / DeltaOutbox; the pair sets
   closure_stream.py      ClosureBuilder: the whole closure from the tuples, object by

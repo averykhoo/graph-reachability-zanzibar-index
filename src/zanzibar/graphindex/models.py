@@ -2,7 +2,7 @@ import time
 from typing import Any, NamedTuple
 from types import EllipsisType
 
-from sqlalchemy import BigInteger, Column, Index, LargeBinary
+from sqlalchemy import BigInteger, Boolean, Column, Index, LargeBinary, MetaData, false
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
 
 
@@ -24,7 +24,9 @@ class IndexStore(SQLModel, table=True):
 
     The table also has ``change_seq``, which goes up in every transaction that writes the
     index; a lookup of several statements compares it to see that nothing was committed between
-    them. It is a column of the table only, not an attribute of this class.
+    them. It also has ``change_log``: whether writes add rows to the change log
+    (``DeltaOutbox``), off unless ``zanzibar.store.set_change_log`` turned it on. Both are
+    columns of the table only, not attributes of this class.
     """
     __tablename__ = "zanzibar_store_v2"
 
@@ -33,9 +35,12 @@ class IndexStore(SQLModel, table=True):
     created_at: float = Field(default_factory=time.time)
 
 
-# Not mapped: an ORM write (``session.merge``) must not set the counter back.
+# Not mapped: an ORM write (``session.merge``) must not set the counter back, nor switch the
+# change log off.
 IndexStore.__table__.append_column(                     # type: ignore[attr-defined]
     Column('change_seq', BigInteger, nullable=False, server_default='0'))
+IndexStore.__table__.append_column(                     # type: ignore[attr-defined]
+    Column('change_log', Boolean, nullable=False, server_default=false()))
 
 
 class Node(SQLModel, table=True):
@@ -220,12 +225,18 @@ class ReachWhere(SQLModel, table=True):
 #: names no pair: its node ids are 0 and its endpoint columns are empty.
 OUTBOX_SNAPSHOT = 'SNAPSHOT'
 
+#: The table of the change log, apart from ``SQLModel.metadata``: ``create_all`` there makes
+#: no log table. ``zanzibar.store.set_change_log`` creates it; a migration tool that compares
+#: models with the database (Alembic) needs it beside ``SQLModel.metadata`` once the log is on.
+change_log_metadata = MetaData()
+
 
 class DeltaOutbox(SQLModel, table=True):
-    """The delta stream: every reachability flip inserts a row
-    inside the writing transaction. The autoincrement id is the cursor. The cascade does not
-    read it: it hears the same flips from memory (``unheard.py``). Replayable, and the seam
-    for a future async worker.
+    """The change log, off unless ``zanzibar.store.set_change_log`` turned it on for the
+    store. When on, every reachability flip inserts a row inside the writing transaction.
+    The autoincrement id is the cursor. Nothing the library answers reads it: the cascade
+    hears the same flips from memory (``unheard.py``). Replayable, and the seam for a future
+    async worker.
 
     A build of the whole index in one step is the exception: it writes ONE row with the
     action ``'SNAPSHOT'`` instead of a row per pair. Everything the stream said before that
@@ -239,6 +250,7 @@ class DeltaOutbox(SQLModel, table=True):
     # Provenance (moved out of the docstring, TK123 item 14): see docs/spec-deviations.md P4.
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4/§5.1; spec §13.
     __tablename__ = "zanzibar_delta_outbox_v2"
+    metadata = change_log_metadata
     __table_args__ = (
         # Composite replaces the single `store_id` index (N5 audit 2026-07-14): serves
         # both the keyset drain (`store_id AND id > ? ORDER BY id`) and the watermark

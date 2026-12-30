@@ -83,6 +83,15 @@ if not (os.environ.get('ZANZIBAR_TEST_DSN')
     collect_ignore = ['test_postgres_ha.py']
 
 
+@pytest.fixture(scope='module', autouse=True)
+def _change_log_on(request):
+    """The suite runs with the change log on; a module with ``CHANGE_LOG = False`` gets the
+    shipped default (``tests/changelog.py``; canary: ``test_tk404_change_log_on.py``)."""
+    from tests.changelog import change_log
+    with change_log(getattr(request.module, 'CHANGE_LOG', True)):
+        yield
+
+
 @pytest.fixture(autouse=True)
 def _no_benchmark_watchdog_left_running():
     """A benchmark ``Watchdog`` that outlives its test kills this process at its deadline with

@@ -1,5 +1,9 @@
 """
-Outbox helpers: watermark + keyset drains over DeltaOutbox.
+Outbox helpers: watermark + keyset drains over DeltaOutbox, the change log.
+
+The log is off unless ``zanzibar.store.set_change_log`` turned it on for the store, and a
+database where no store ever had it on has no log table: the readers then fail with the
+database's own "no such table".
 
 The write paths never materialise ``list[PermissionDelta]`` (spec decision 7); tests
 and back-compat consumers drain a cursor range to a list with ``drain_deltas``.
@@ -19,7 +23,15 @@ from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_int, require_session
 from zanzibar.schema.errors import SnapshotRequired
 
-from .models import OUTBOX_SNAPSHOT, DeltaOutbox, PermissionDelta
+from .models import OUTBOX_SNAPSHOT, DeltaOutbox, IndexStore, PermissionDelta
+
+
+def change_log_is_on(session: Session, store_id: str) -> bool:
+    """Whether the store's change log is on, as this transaction sees it; False without a
+    store row. A writer takes the value from the statement that locks the row instead."""
+    store: Any = IndexStore.__table__        # type: ignore[attr-defined]
+    return bool(session.connection().execute(
+        select(store.c.change_log).where(store.c.id == store_id)).scalar())
 
 
 def outbox_watermark(session: Session, store_id: str) -> int:

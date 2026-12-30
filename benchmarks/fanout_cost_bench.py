@@ -61,7 +61,7 @@ sys.path.insert(0, str(_ROOT / 'src'))   # this checkout's code, never an instal
 from sqlalchemy import event, func, insert, text  # noqa: E402
 from sqlmodel import Session, SQLModel, create_engine, select  # noqa: E402
 
-from zanzibar.store import build_index, save_schema  # noqa: E402
+from zanzibar.store import build_index, save_schema, set_change_log  # noqa: E402
 from zanzibar.store.models import TupleLog  # noqa: E402
 from zanzibar.graphindex.core import ReachabilityIndex  # noqa: E402
 from zanzibar.graphindex.models import DeltaOutbox, Node  # noqa: E402
@@ -429,6 +429,7 @@ def run_point(args) -> dict:
         rep = build_index(session, STORE, bulk=True)
         rec['setup_bulk_build_s'] = round(time.perf_counter() - t0, 2)
         rec['setup_constructor'] = getattr(rep, 'constructor', None)
+        set_change_log(session, STORE, True)        # its rows are counted
 
         if args.mode == 'admit':
             os.environ[CAP_ENV] = '0'

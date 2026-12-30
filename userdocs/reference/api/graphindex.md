@@ -173,11 +173,20 @@ subject such as a user, or the relation of a userset subject (`"member"` for
       to bootstrap a processor on an existing index, or to repair derived state.
 ```
 
-## Outbox retention
+## The change log (outbox)
 
-Every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, for code
+Off unless {py:func}`zanzibar.store.set_change_log` turned it on for the store. While it is on,
+every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, for code
 that follows the index. Nothing deletes those rows for you. A build of the whole index in one
-step writes one `SNAPSHOT` row instead.
+step writes one `SNAPSHOT` row instead. Where no store ever had the log on there is no table,
+and the functions below fail with the database's own error.
+
+```{eval-rst}
+.. py:data:: zanzibar.graphindex.change_log_metadata
+
+   The SQLAlchemy ``MetaData`` that holds the log's table, apart from ``SQLModel.metadata``.
+   Add it to a migration tool's ``target_metadata`` once the log is on.
+```
 
 ```{eval-rst}
 .. autofunction:: zanzibar.graphindex.outbox_watermark

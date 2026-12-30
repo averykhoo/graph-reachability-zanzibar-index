@@ -9,6 +9,7 @@ Most programs reach it through ``zanzibar.store.Store``, whose ``lookup`` /
 the index holds.
 """
 from .models import PermissionDelta, IndexStore, Node  # noqa: F401  (PermissionDelta: internal)
+from .models import change_log_metadata
 from .core import ReachabilityIndex, AdmissionRejected, WriteLockUnsafe
 from .cascade_mark import CascadeNotRun
 from .invariants import InvariantViolation
@@ -32,7 +33,9 @@ __all__ = [
     # Every pair the index holds, for code that keeps a copy of it.
     "stored_pairs",
     "StoredPair",
-    # Manual outbox retention (never auto-called).
+    # The change log: its table (for a migration tool) and manual retention (never
+    # auto-called). ``zanzibar.store.set_change_log`` turns it on.
+    "change_log_metadata",
     "outbox_watermark",
     "prune_outbox",
 ]

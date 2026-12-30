@@ -1811,7 +1811,7 @@ class DeltaProcessor:
         # A reconcile's step (5) may collect a recorded-subject node
         # (``_gc_subject_node``). That demotes
         # the node and hands it to ``WildcardIndex._maybe_remove_bridges``, whose strip
-        # contracts ref-counted closure edges and EMITS outbox rows -- after this
+        # contracts ref-counted closure edges and FLIPS pairs -- after this
         # round's frontier snapshot was taken, and on the last budgeted round there is
         # no further round to drain them. Those rows are honest, balanced retractions
         # (an external ``drain_deltas`` replica must see them -- without them it keeps

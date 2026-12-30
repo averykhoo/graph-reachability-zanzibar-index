@@ -40,9 +40,9 @@ from zanzibar import UndeclaredTypeOrRelation
 from zanzibar.bitmapengine.models import BmObj
 from zanzibar.schema import AdmissionRejected
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
+from tests.changelog import change_log, fresh_database_has_log
 from tests.oracle import Oracle, OracleTuple
 from tests.parity import ParityEngine, _BitmapSide
 from tests.wildcard_helpers import (make_wildcard_index, assert_wildcard_invariants,
@@ -59,6 +59,14 @@ from tests.test_wildcard_property import (_candidate_raw_tuples, _query_grid,
 
 # Criterion AC-1 (docs/criteria.md): the whole module is the validation matrix.
 pytestmark = pytest.mark.criterion("AC-1")
+
+
+@pytest.fixture(autouse=True, params=[True, False], ids=['log-on', 'log-off'])
+def _with_and_without_the_change_log(request):
+    """The whole matrix runs with the change log on and as shipped, off."""
+    with change_log(request.param):
+        assert fresh_database_has_log() == request.param
+        yield
 
 
 def _norm(pred: str | EllipsisType) -> str:
@@ -102,10 +110,9 @@ class GraphBackend:
 
     def apply(self, raw, op) -> bool:
         try:
-            wm = outbox_watermark(self.session, 'g')
             self._derived(raw, op)
             if self.proc is not None:
-                self.proc.run_cascade(wm)               # synchronous v1: same txn
+                self.proc.run_cascade()                 # synchronous v1: same txn
             self.session.commit()
             return True
         except AdmissionRejected:

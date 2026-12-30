@@ -109,7 +109,7 @@ from sqlmodel import Session, col, select
 from zanzibar._autoflush import own_autoflush
 from . import pairstore
 from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Node, Residue
-from .outbox import outbox_watermark, rows_since_snapshot
+from .outbox import change_log_is_on, outbox_watermark, rows_since_snapshot
 
 if TYPE_CHECKING:
     from zanzibar.schema import SchemaInfo
@@ -260,7 +260,8 @@ def check_invariants(session: Session, store_id: str,
 
     Unconditional: node encoding, I1 (count algebra), I2 (acyclicity of the direct-edge
     graph), I3's direct-edge variant + same-shape bridge rules, I13 (reference_count ==
-    direct-edge degree), and I10 (outbox row sanity).
+    direct-edge degree), and I10 (outbox row sanity), which is not checked while the
+    store's change log is off.
 
     ``schema_info`` gates the schema-dependent invariants: the rest of I3 (bridge
     completeness/exclusivity), I14 crossing-middle completeness, I4 namespace
@@ -419,7 +420,8 @@ def check_invariants(session: Session, store_id: str,
         _check_derived_invariants(session, store_id, schema_info, nodes, edges, by_id,
                                   residue_versions)
 
-    _check_outbox_sanity(session, store_id)
+    if change_log_is_on(session, store_id):
+        _check_outbox_sanity(session, store_id)
 
 
 def _check_i14(crossable, concrete_nodes, wildcard_nodes, direct_edge_set) -> None:
@@ -817,17 +819,20 @@ def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
 
 
 @own_autoflush(stages=False)
-def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
+def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None = 0, *,
                          touched: 'dict[tuple[int, int], bool] | None' = None,
                          verify_all: bool = False,
-                         require_rows: bool = False) -> None:
+                         require_rows: bool = False,
+                         heard: 'set[tuple[int, int]] | None' = None) -> None:
     """Delta-scoped verification. The worklist is the union of three sources:
 
     * the outbox range ``id > after_id``: the pairs whose reachability allegedly
       flipped. For each pair's *final* action, recompute reachability by BFS over
       direct edges and compare with both the stored pair and the claimed flip. If the
       range holds a build in one step (a ``SNAPSHOT`` row), the claims below it are void
-      and ``verify_all`` is on: that build lists no pair, so every pair is checked;
+      and ``verify_all`` is on: that build lists no pair, so every pair is checked.
+      ``after_id=None`` (the guard passes it while the store's change log is off) reads no
+      row, and no claim of the log is checked;
     * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
       the pairs a write inserted or deleted): BFS against the stored pair, with
       no claim to compare, so a change the outbox does not report is checked;
@@ -843,6 +848,11 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
     the pair as it was and owes nothing. A Core write records no pair, so a flip made
     that way is compared with BFS but owes no outbox row.
 
+    ``heard`` (the guard passes it on a schema with derived relations): the pairs the
+    writes reported to the cascade. A touched pair with a net change that is not among them
+    fails with ``delta-scoped: closure flip not reported to the cascade``, whether the log
+    is on or off.
+
     Returns early only when all three worklists are empty. O(affected x local
     neighbourhood) -- the full closure recompute stays a test-suite job, never a
     per-write cost. Limit: without ``verify_all`` a pair the writer FORGOT to
@@ -851,7 +861,8 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
     # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3;
     # the touched / verify_all / require_rows worklists are TK-339
     # (docs/r6-triple-plan-2026-12-22.md sec 3.2, 3.3).
-    rows, built = rows_since_snapshot(session, store_id, after_id)
+    rows, built = (([], False) if after_id is None
+                   else rows_since_snapshot(session, store_id, after_id))
     verify_all = verify_all or built
     touched = touched or {}
     if not rows and not touched and not verify_all:
@@ -912,12 +923,16 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
             _fail(f'delta-scoped: outbox claims {action} for ({s} -> {o}) but BFS '
                   f'reachability is {reachable}')
 
-    if require_rows:
-        for (s, o), was_present in touched.items():
-            present = closure.get((s, o), 0) > 0
-            if (s, o) not in final and present != was_present:
-                _fail(f'delta-scoped: closure flip not in the outbox for ({s} -> {o}): '
-                      f'row was present={was_present}, is present={present}')
+    for (s, o), was_present in touched.items():
+        present = closure.get((s, o), 0) > 0
+        if present == was_present:
+            continue
+        if require_rows and (s, o) not in final:
+            _fail(f'delta-scoped: closure flip not in the outbox for ({s} -> {o}): '
+                  f'row was present={was_present}, is present={present}')
+        if heard is not None and (s, o) not in heard:
+            _fail(f'delta-scoped: closure flip not reported to the cascade for ({s} -> {o}): '
+                  f'row was present={was_present}, is present={present}')
 
 
 class ParanoiaGuard:
@@ -931,11 +946,13 @@ class ParanoiaGuard:
     At the full tier and above the guard also feeds the delta verifier its worklist
     beyond the outbox (TK-339): ``touched`` maps each ``(subject_id, object_id)`` a write
     inserted or deleted (``note_edge_flips``) to whether that pair was present at the FIRST
-    such event in the root transaction, and ``verify_all`` is set by a bulk build
-    (``note_bulk_load``) and when ``raise_to`` crosses into the full tier.
-    ``touched`` is emptied when the ROOT transaction ends, however it ends (the outbox
-    rows it is compared with end with it), never by a savepoint; ``verify_all`` only by a
-    root commit, because a raise still owes its check after a rollback.
+    such event in the root transaction, ``heard`` holds the pairs the writes reported to
+    the cascade (``heard_set``), and ``verify_all`` is set by a build
+    (``note_bulk_load``, ``note_built``) and when ``raise_to`` crosses into the full tier.
+    ``touched`` and ``heard`` are emptied when the ROOT transaction ends, however it ends
+    (the outbox rows they are compared with end with it), never by a savepoint;
+    ``verify_all`` only by a root commit, because a raise still owes its check after a
+    rollback. While the store's change log is off no row is read or required.
 
     NOT seen: a statement of anybody else on the pair tables. The package writes pairs
     through the connection, and says what it wrote: a write call when it sends its rows
@@ -957,8 +974,9 @@ class ParanoiaGuard:
         # are this transaction's flips. Read from committed state, so a rollback (which
         # discards its own rows) cannot leave it stale -- provided the guard is installed
         # before the transaction writes. It advances at the full tier only: a guard raised
-        # from residue still holds its install-time value (class docstring).
-        self.wm = outbox_watermark(session, store_id)
+        # from residue still holds its install-time value (class docstring). 0 while the
+        # log is off; a stale value is safe then, since every switch writes a marker row.
+        self.wm = outbox_watermark(session, store_id) if change_log_is_on(session, store_id) else 0
         # I7: last-seen residue versions, monotone across the run. Only advanced by
         # the post-commit pass so rolled-back bumps don't poison the baseline.
         self.committed_versions: dict[int, int] = {}
@@ -972,6 +990,7 @@ class ParanoiaGuard:
         self.residues = Touched()
         # TK-339: the delta verifier's worklist beyond the outbox (class docstring).
         self.touched: dict[tuple[int, int], bool] = {}
+        self.heard: set[tuple[int, int]] = set()
         self.verify_all = False
 
     def after_transaction_end(self, transaction) -> None:
@@ -980,6 +999,7 @@ class ParanoiaGuard:
         ANOTHER session committed since, and that commit's outbox rows may be pruned."""
         if transaction.parent is None:
             self.touched.clear()
+            self.heard.clear()
             self.residues = Touched()
 
     def _crossable_types(self) -> frozenset[str]:
@@ -1057,10 +1077,12 @@ class ParanoiaGuard:
                 check_invariants(sess, self.store_id, self.schema_info,
                                  residue_versions=dict(self.committed_versions))
                 si = self.schema_info
+                log = change_log_is_on(sess, self.store_id)
+                derived = bool(si is not None and si.derived_families)
                 verify_outbox_deltas(
-                    sess, self.store_id, self.wm, touched=self.touched,
-                    verify_all=self.verify_all,
-                    require_rows=bool(si is not None and si.derived_families))
+                    sess, self.store_id, self.wm if log else None, touched=self.touched,
+                    verify_all=self.verify_all, require_rows=derived and log,
+                    heard=self.heard if derived else None)
             else:                                   # PARANOIA_RESIDUE
                 if self.residues.everything:
                     check_residue_hygiene(sess, self.store_id, self.schema_info)
@@ -1114,7 +1136,8 @@ class ParanoiaGuard:
             # The rows are committed whether or not the re-check passed: advance the
             # delta verifier's baseline past them either way, or every later
             # pre-commit pass re-verifies (and re-fails on) this transaction's range.
-            self.wm = outbox_watermark(fresh, self.store_id)
+            if change_log_is_on(fresh, self.store_id):
+                self.wm = outbox_watermark(fresh, self.store_id)
 
 
 _DEFER_POST_COMMIT_KEY = 'zanzibar_defer_post_commit_violations'
@@ -1146,11 +1169,31 @@ def raise_post_commit_violation(session: Session) -> None:
 def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, int]], *,
                     was_present: bool) -> None:
     """Tell the store's full-tier guard, if there is one, which ``(subject_id, object_id)``
-    pairs a write call just inserted or deleted: each of them then owes an outbox row."""
+    pairs a write call just inserted or deleted: each of them then owes a report to the
+    cascade, and an outbox row while the change log is on."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
     if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
         for pair in pairs:
             guard.touched.setdefault(pair, was_present)
+
+
+def heard_set(session: Session, store_id: str) -> set[tuple[int, int]] | None:
+    """Where the store's full-tier guard, if there is one, collects the ``(subject_id,
+    object_id)`` pairs that the cascade's memory takes in (``unheard.add``)."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is None or not paranoia_at_least(guard.level, PARANOIA_FULL):
+        return None
+    return guard.heard
+
+
+def note_built(session: Session, store_id: str) -> None:
+    """Tell the store's guard that the index was just derived whole from the stored rows,
+    as the incremental build does: no pair written so far owes the cascade a report, and the
+    full tier verifies every pair of the store at the commit."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
+        guard.heard.update(guard.touched)
+        guard.verify_all = True
 
 
 def note_bulk_load(session: Session, store_id: str) -> None:

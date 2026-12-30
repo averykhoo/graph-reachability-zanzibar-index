@@ -3,7 +3,7 @@
 For each store a session's transaction writes to: which objects changed, and for which
 subjects, under their names. A write adds to it (``Overlay._feed``), the cascade takes
 everything out (``drain``), and the end of the root transaction drops it. The cascade does
-not read the outbox.
+not read the outbox, which is off unless the store's ``change_log`` is on.
 
 The invariant: a change may be heard twice, or after a rollback undid it (the cascade then
 only looks again), and is never lost. So a rolled back savepoint keeps what was written in
@@ -55,9 +55,11 @@ class Unheard:
         self.objects: dict[ObjectKey, BitMap] = {}
 
     def add(self, flips: Iterable[tuple[int, int, bool]],
-            named: Callable[[int], tuple[str, str, str]]) -> None:
+            named: Callable[[int], tuple[str, str, str]],
+            took: set[tuple[int, int]] | None) -> None:
         """``(subject id, object id, added)`` of pairs that flipped; ``named``: the
-        ``(predicate, type, name)`` of a node id as it is now."""
+        ``(predicate, type, name)`` of a node id as it is now. Each pair taken in is put
+        into ``took``, where one is given."""
         numbers: dict[int, int] = {}                # by node id, good for this call only
         sets: dict[int, BitMap] = {}
         for s, o, _added in flips:
@@ -79,6 +81,8 @@ class Unheard:
                     members = self.objects[key] = BitMap()
                 sets[o] = members
             members.add(number)
+            if took is not None:
+                took.add((s, o))
 
     def chunks(self, objects: dict[ObjectKey, BitMap], size: int) -> Iterator[list[Heard]]:
         """``objects``, emptied as it is read, at most ``size`` rows at a time."""
@@ -95,7 +99,8 @@ class Unheard:
 
 
 def add(session: Session, store_id: str, flips: Iterable[tuple[int, int, bool]],
-        named: Callable[[int], tuple[str, str, str]]) -> None:
+        named: Callable[[int], tuple[str, str, str]],
+        took: set[tuple[int, int]] | None = None) -> None:
     """Note these flips as not heard."""
     if _LISTENS not in session.info:
         event.listen(session, 'after_commit', _after_commit)
@@ -105,7 +110,7 @@ def add(session: Session, store_id: str, flips: Iterable[tuple[int, int, bool]],
     have = sets.get(store_id)
     if have is None:
         have = sets[store_id] = Unheard()
-    have.add(flips, named)
+    have.add(flips, named, took)
 
 
 def drain(session: Session, store_id: str, size: int) -> Iterator[list[Heard]]:

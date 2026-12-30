@@ -560,13 +560,16 @@ def _no_one_state(why: str, *, server: bool = True) -> WriteLockUnsafe:
 _STORE: Any = IndexStore.__table__        # type: ignore[attr-defined]
 
 
-def lock_store_row(session: Session, store_id: str) -> bool:
+def lock_store_row(session: Session, store_id: str) -> bool | None:
     """The store's write lock, taken by stepping ``change_seq``, so every transaction that can
-    write the index moves it. One statement on both databases. False without a store row."""
+    write the index moves it. One statement on both databases. Returns whether the store's
+    change log is on, as read under the lock; None without a store row."""
     step = (update(IndexStore).where(col(IndexStore.id) == store_id)
-            .values({_STORE.c.change_seq: _STORE.c.change_seq + 1}).returning(col(IndexStore.id))
+            .values({_STORE.c.change_seq: _STORE.c.change_seq + 1})
+            .returning(_STORE.c.change_log)
             .execution_options(synchronize_session=False))
-    return take_row_write_lock(session, step, step) is not None
+    row = take_row_write_lock(session, step, step)
+    return None if row is None else bool(row[0])
 
 
 def take_row_write_lock(session: Session, lock_select, lock_update):
@@ -985,6 +988,9 @@ class ReachabilityIndex:
         # is already held (perf P12a). ``None`` = no lock taken in the current
         # transaction. See ``_lock_store``.
         self._locked_txn: tuple | None = None
+        #: Whether the store's change log is on, as read by the statement that took the lock:
+        #: good while ``_locked_txn`` holds.
+        self._change_log = False
         # What one lookup has resolved: ``(predicate, type, name, wildcard)`` -> the node, or
         # ``None`` for "there is none". ``None`` on every index but the private copy that
         # lookup reads through (``WildcardIndex._read_once``). Reads use it and writes never do:
@@ -1041,8 +1047,13 @@ class ReachabilityIndex:
             return
         self._lock_store()                      # before the first read
         with write_call(self.session, self.store_id,
-                        hears=self.cascade_hears is not False) as m:
+                        hears=self.cascade_hears is not False, log=self._change_log) as m:
             yield m
+
+    def change_log_locked(self) -> bool:
+        """Takes the store's write lock; whether the store's change log is on."""
+        self._lock_store()
+        return self._change_log
 
     def _load_nodes(self, ids: Iterable[int]) -> dict[int, Node]:
         """The live nodes with these ids, a bounded number per statement."""
@@ -1132,14 +1143,17 @@ class ReachabilityIndex:
         if txn is not None and key == self._locked_txn:
             return
         _follow_savepoint_rollbacks(self.session)
-        if not lock_store_row(self.session, self.store_id) and is_sqlite(self.session):
+        log = lock_store_row(self.session, self.store_id)
+        if log is None and is_sqlite(self.session):
             self.session.flush()                # a store row of the caller's still pending
-            if not (lock_store_row(self.session, self.store_id) or
-                    self.session.connection().exec_driver_sql('PRAGMA foreign_keys').scalar()):
+            log = lock_store_row(self.session, self.store_id)
+            if log is None and not self.session.connection().exec_driver_sql(
+                    'PRAGMA foreign_keys').scalar():
                 # Only SQLite without foreign keys lets a write go on without the row, and a
                 # lookup then has no counter to compare.
                 self.session.execute(insert(_STORE).values(
                     **IndexStore(id=self.store_id).model_dump(), change_seq=1))
+        self._change_log = bool(log)
         # Capture AFTER the lock: the lock statement itself may have autobegun the
         # transaction, so ``get_transaction()`` was potentially None above. Store the
         # ``(root, nested)`` pair -- see the savepoint note in the docstring.
@@ -1581,8 +1595,9 @@ class ReachabilityIndex:
 
         Performs the same reverse-reachability cycle pre-check as add_edge, then
         the ref-counted +1 direct-edge update. The facade uses this so it never
-        re-resolves names it already resolved. Reachability flips are recorded in
-        the delta outbox; drain with zanzibar.graphindex.outbox helpers.
+        re-resolves names it already resolved. Where the store's change log is on,
+        reachability flips are recorded in it; drain with zanzibar.graphindex.outbox
+        helpers.
         """
         # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4.
         # Serialize the cycle check + ref-counted closure mutation against other writers

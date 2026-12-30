@@ -55,10 +55,9 @@ operands change.
 
 ## The delta processor
 
-Every change the closure makes is recorded as a row in an outbox table: "this subject
-gained (or lost) a path to this object's relation". After each write to the index, and in
-the same transaction, a component called the **delta processor** takes the same changes, which
-it keeps in memory, and, for
+Every change the closure makes says that "this subject gained (or lost) a path to this
+object's relation". After each write to the index, and in the same transaction, a component
+called the **delta processor** takes these changes, which are kept in memory, and, for
 each derived relation they could affect, recomputes membership for the subjects and
 objects involved, from the current state of the operands. It then stores the result:
 

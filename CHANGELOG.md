@@ -25,6 +25,14 @@ The next version, and a breaking one.
 
 ### Changed (breaking)
 
+- **The graph index's change log (`zanzibar_delta_outbox_v2`, the outbox) is off by default.**
+  `create_all` no longer makes the table, and no write adds rows to it. If code of yours follows
+  it, turn it on for each store with `zanzibar.store.set_change_log(session, store_id, True)`
+  (new): that creates the table, and for a store that has data writes a `SNAPSHOT` row, so take a
+  new copy. With Alembic, then add `zanzibar.graphindex.change_log_metadata` (new) to
+  `target_metadata`. Switching it off writes a `SNAPSHOT` row too; after that a follower reads
+  empty lists. Where no store had it on, `outbox_rows`, `drain_deltas`, `outbox_watermark` and
+  `prune_outbox` fail with the database's "no such table". The tuple log is not affected.
 - **The graph index is kept in new tables, so it must be built again from the stored tuples.** Each
   name is the old one plus `_v2` (`zanzibar_node_v2`, `zanzibar_index_cursor_v2` and so on), the
   `zanzibar_reach_*` and residue set tables of 0.1.4 included. The tuples, their log, the schemas
@@ -96,11 +104,13 @@ unreleased build of this version, a store that still has rows in `zanzibar_edge_
 `zanzibar.store.rebuild_index(session, store_id)`, then drop those two tables. If you drop
 them first, the evidence is gone: the index opens, gives wrong answers, and can even allow.
 
-On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
+If code of yours follows the change outbox, turn the log on after step 3, for each store, with
+`set_change_log`. On PostgreSQL a role that writes to a store with the log on needs rights on
+`zanzibar_delta_outbox_v2` and its sequence.
 
 Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
 written again. Node ids are numbered again, so a stored `node_ids` value means nothing. A reader of
-the delta outbox gets `SnapshotRequired` at its old position.
+the delta outbox gets `SnapshotRequired` at its old position, once the log is turned on.
 **Alembic autogenerate will offer `drop_table` for the old tables**: remove those lines while you
 may still go back. It will
 offer the same for `zanzibar_edge_v2` and `zanzibar_residue_ref_v2` if an unreleased build made
