@@ -823,7 +823,7 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None =
                          touched: 'dict[tuple[int, int], bool] | None' = None,
                          verify_all: bool = False,
                          require_rows: bool = False,
-                         heard: 'set[tuple[int, int]] | None' = None) -> None:
+                         heard: 'Heard | None' = None) -> None:
     """Delta-scoped verification. The worklist is the union of three sources:
 
     * the outbox range ``id > after_id``: the pairs whose reachability allegedly
@@ -849,9 +849,10 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None =
     that way is compared with BFS but owes no outbox row.
 
     ``heard`` (the guard passes it on a schema with derived relations): the pairs the
-    writes reported to the cascade. A touched pair with a net change that is not among them
-    fails with ``delta-scoped: closure flip not reported to the cascade``, whether the log
-    is on or off.
+    writes reported to the cascade (``Heard``). It fails with ``delta-scoped: closure flip
+    not reported to the cascade``, whether the log is on or off, for a touched pair with a net
+    change that is not among them, and for a pair whose last report is not what is stored: a
+    later flip of it was lost, though it may have no net change.
 
     Returns early only when all three worklists are empty. O(affected x local
     neighbourhood) -- the full closure recompute stays a test-suite job, never a
@@ -865,7 +866,8 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None =
                    else rows_since_snapshot(session, store_id, after_id))
     verify_all = verify_all or built
     touched = touched or {}
-    if not rows and not touched and not verify_all:
+    heard_pairs = heard or {}
+    if not rows and not touched and not heard_pairs and not verify_all:
         return
 
     final: dict[tuple[int, int], str] = {}
@@ -874,7 +876,8 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None =
 
     adj: dict[int, list[int]] = {}
     closure: dict[tuple[int, int], int] = {}
-    asked = None if verify_all else {*final, *touched}   # keep only what is looked up
+    # keep only what is looked up
+    asked = None if verify_all else {*final, *touched, *heard_pairs}
     for e in pairstore.iter_pairs(session, store_id):
         if e.direct_edge_count > 0:
             adj.setdefault(e.subject_id, []).append(e.object_id)
@@ -933,6 +936,15 @@ def verify_outbox_deltas(session: Session, store_id: str, after_id: int | None =
         if heard is not None and (s, o) not in heard:
             _fail(f'delta-scoped: closure flip not reported to the cascade for ({s} -> {o}): '
                   f'row was present={was_present}, is present={present}')
+    for (s, o), added in heard_pairs.items():
+        if added is not None and added != (closure.get((s, o), 0) > 0):
+            _fail(f'delta-scoped: closure flip not reported to the cascade for ({s} -> {o}): '
+                  f'it was last reported added={added}, which is not what is stored')
+
+
+#: The pairs reported to the cascade, each with whether it was last reported as added; None
+#: where that no longer says what is stored (a savepoint rolled back, or a build).
+Heard = dict[tuple[int, int], 'bool | None']
 
 
 class ParanoiaGuard:
@@ -948,7 +960,7 @@ class ParanoiaGuard:
     inserted or deleted (``note_edge_flips``) to whether that pair was present at the FIRST
     such event in the root transaction, ``heard`` holds the pairs the writes reported to
     the cascade (``heard_set``), and ``verify_all`` is set by a build
-    (``note_bulk_load``, ``note_built``) and when ``raise_to`` crosses into the full tier.
+    (``note_bulk_load``) and when ``raise_to`` crosses into the full tier.
     ``touched`` and ``heard`` are emptied when the ROOT transaction ends, however it ends
     (the outbox rows they are compared with end with it), never by a savepoint;
     ``verify_all`` only by a root commit, because a raise still owes its check after a
@@ -990,7 +1002,7 @@ class ParanoiaGuard:
         self.residues = Touched()
         # TK-339: the delta verifier's worklist beyond the outbox (class docstring).
         self.touched: dict[tuple[int, int], bool] = {}
-        self.heard: set[tuple[int, int]] = set()
+        self.heard: Heard = {}
         self.verify_all = False
 
     def after_transaction_end(self, transaction) -> None:
@@ -1001,6 +1013,10 @@ class ParanoiaGuard:
             self.touched.clear()
             self.heard.clear()
             self.residues = Touched()
+
+    def forget_directions(self) -> None:
+        """After a rollback or a build: the reports no longer say what is stored."""
+        self.heard = dict.fromkeys(self.heard)
 
     def _crossable_types(self) -> frozenset[str]:
         # Cached per schema_info: this runs on EVERY flush, and on a plain schema the
@@ -1177,7 +1193,7 @@ def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, 
             guard.touched.setdefault(pair, was_present)
 
 
-def heard_set(session: Session, store_id: str) -> set[tuple[int, int]] | None:
+def heard_set(session: Session, store_id: str) -> Heard | None:
     """Where the store's full-tier guard, if there is one, collects the ``(subject_id,
     object_id)`` pairs that the cascade's memory takes in (``unheard.add``)."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
@@ -1188,12 +1204,10 @@ def heard_set(session: Session, store_id: str) -> set[tuple[int, int]] | None:
 
 def note_built(session: Session, store_id: str) -> None:
     """Tell the store's guard that the index was just derived whole from the stored rows,
-    as the incremental build does: no pair written so far owes the cascade a report, and the
-    full tier verifies every pair of the store at the commit."""
+    as the incremental build does: no pair written so far owes the cascade a report."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
     if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
-        guard.heard.update(guard.touched)
-        guard.verify_all = True
+        guard.heard.update(dict.fromkeys(guard.touched))
 
 
 def note_bulk_load(session: Session, store_id: str) -> None:
@@ -1205,6 +1219,7 @@ def note_bulk_load(session: Session, store_id: str) -> None:
         guard.i14_types |= guard._crossable_types()
         guard.residues.everything = True
         guard.verify_all = True
+        guard.forget_directions()
 
 
 def watches_residues(session: Session, store_id: str) -> bool:
@@ -1355,5 +1370,9 @@ def install_paranoia(session: Session, store_id: str,
     @event.listens_for(session, 'after_transaction_end')
     def _transaction_ended(_sess: Session, transaction) -> None:
         guard.after_transaction_end(transaction)
+
+    @event.listens_for(session, 'after_soft_rollback')
+    def _rolled_back(_sess: Session, _transaction) -> None:
+        guard.forget_directions()
 
     return guard

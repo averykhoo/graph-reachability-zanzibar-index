@@ -25,7 +25,7 @@ from __future__ import annotations
 import threading
 
 import pytest
-from sqlalchemy import event, inspect, select
+from sqlalchemy import create_engine, event, inspect, select
 from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, SQLModel
 
@@ -33,14 +33,21 @@ from tests.dbengine import another_engine, rdbms_dsn, rdbms_required, shared_eng
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import (IndexStore, ReachabilityIndex, change_log_metadata,
                                  prune_outbox)
-from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
+from zanzibar.graphindex import invariants
+from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
+                                            install_paranoia)
 from zanzibar.graphindex.models import OUTBOX_SNAPSHOT
 from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
+from zanzibar.graphindex.processor import DeltaProcessor
+from zanzibar.graphindex.wildcard import WildcardIndex
 from zanzibar.schema import parse_openfga_schema
+from zanzibar.graphindex.core import WriteLockUnsafe
 from zanzibar.schema.errors import SnapshotRequired
 from zanzibar.store import (Store, TupleSource, build_index, rebuild_index, save_schema,
                             set_change_log)
+from zanzibar.store import build
+from zanzibar.store.models import SchemaRecord
 from zanzibar.store.schema_io import missing_tables
 
 #: Read by ``tests/conftest.py``: this module gets what a user gets.
@@ -267,10 +274,11 @@ def test_the_full_tier_needs_no_log(engine):
         session.commit()
 
 
+@pytest.mark.parametrize('on', [False, True], ids=['log-off', 'log-on'])
 @pytest.mark.parametrize('lost', ['all', 'the newest'])
-def test_a_flip_the_cascade_is_not_told_of_fails_the_commit(engine, monkeypatch, lost):
-    """With the log off the row check has nothing to read; the pairs the cascade's memory
-    took in are what the full tier holds against the pairs the write changed."""
+def test_a_flip_the_cascade_is_not_told_of_fails_the_commit(engine, monkeypatch, lost, on):
+    """The pairs the cascade's memory took in are what the full tier holds against the pairs
+    the write changed. With the log on the rows are all there, so only this check sees it."""
     real = Overlay._feed
 
     def feed(self: Overlay) -> None:
@@ -286,6 +294,8 @@ def test_a_flip_the_cascade_is_not_told_of_fails_the_commit(engine, monkeypatch,
         store = Store(session, 's', schema=SCHEMA, paranoia='full')
         store.add_tuple('group:g#member', 'shared', 'doc:d')
         session.commit()
+        if on:
+            set_change_log(session, 's', True)
         monkeypatch.setattr(Overlay, '_feed', feed)
         with pytest.raises(InvariantViolation,
                            match='closure flip not reported to the cascade'):
@@ -530,7 +540,7 @@ def test_a_writer_waiting_behind_a_switch_writes_its_rows(engine, tmp_path, how)
         other.dispose()
 
 
-@pytest.mark.parametrize('how', ['write', 'build'])
+@pytest.mark.parametrize('how', ['write', 'rebuild' if rdbms_dsn() or rdbms_required() else 'build'])
 def test_a_switch_waits_for_the_writer_or_build_in_flight(engine, how):
     """What is committed before the switch is not listed, so the marker comes after it."""
     other = another_engine(engine)
@@ -538,21 +548,219 @@ def test_a_switch_waits_for_the_writer_or_build_in_flight(engine, how):
         with Session(engine) as session, Session(other) as writer:
             store = Store(writer, 's', schema=SCHEMA)
             store.add_tuple('user:a', 'shared', 'doc:d')
-            if how == 'build':                  # stored tuples of a source with no index
+            if how == 'build':          # SQLite, one writer: a first build is waited for too
                 save_schema(writer, 'src', SCHEMA)
                 TupleSource(writer, 'src').add('...', 'user', 'a', 'shared', 'doc', 'd')
                 writer.commit()
-            target = 's' if how == 'write' else 'src'
+            target = 'src' if how == 'build' else 's'
 
             def work(reached, go):
                 _held_until(writer, reached, go)
                 if how == 'write':
                     store.add_tuple('user:b', 'shared', 'doc:d')
+                elif how == 'rebuild':
+                    rebuild_index(writer, 's')
                 else:
                     build_index(writer, 'src')
 
             _race(work, lambda: set_change_log(session, target, True))
             assert _flag(engine, target) is True
-            assert _actions(session, target) == [OUTBOX_SNAPSHOT]
+            after = _actions(session, target)
+            assert after and set(after) == {OUTBOX_SNAPSHOT}, after
     finally:
         other.dispose()
+
+
+# ---------------------------------------------------------------------------
+# What the full tier holds the cascade's memory to
+# ---------------------------------------------------------------------------
+
+def _guarded(session):
+    """An index driven by hand, with no source tuples, under a full-tier guard."""
+    rules = parse_openfga_schema(SCHEMA)
+    session.add(IndexStore(id='g'))
+    session.commit()
+    install_paranoia(session, 'g', rules.schema_info, level='full')
+    widx = WildcardIndex(ReachabilityIndex(session, store_id='g'), rules.schema_info)
+    return widx, DeltaProcessor(widx, rules.compiled)
+
+
+_MEMBER = ('...', 'user', 'a', 'member', 'group', 'g')
+
+
+def _lose_reports(monkeypatch) -> None:
+    monkeypatch.setattr(Overlay, '_feed', lambda self: setattr(self, 'fed', len(self.flips)))
+
+
+def test_a_flip_back_that_is_not_reported_fails_the_commit(engine, monkeypatch):
+    """The pair ends as it began, so it has no net change; the cascade was told only that it
+    came. A ban lifted and put back this way would stay lifted."""
+    with Session(engine) as session:
+        widx, proc = _guarded(session)
+        widx.add_tuple(*_MEMBER)
+        proc.run_cascade()
+        _lose_reports(monkeypatch)
+        widx.remove_tuple(*_MEMBER)
+        proc.run_cascade()
+        with pytest.raises(InvariantViolation, match='last reported added=True'):
+            session.commit()
+
+
+@pytest.mark.parametrize('end', ['commit', 'rollback'])
+def test_what_one_transaction_reported_does_not_count_for_the_next(engine, monkeypatch, end):
+    with Session(engine) as session:
+        widx, proc = _guarded(session)
+        widx.add_tuple(*_MEMBER)
+        proc.run_cascade()
+        getattr(session, end)()
+        if end == 'commit':
+            widx.remove_tuple(*_MEMBER)
+            proc.run_cascade()
+            session.commit()
+        _lose_reports(monkeypatch)
+        widx.add_tuple(*_MEMBER)
+        with pytest.raises(InvariantViolation, match='not reported to the cascade'):
+            proc.run_cascade()
+            session.commit()
+
+
+@pytest.mark.parametrize('how', ['savepoint released', 'savepoint rolled back',
+                                 'cascade inside, rolled back', 'two cascades',
+                                 'a rebuild over a write made by hand'])
+def test_an_honest_transaction_passes_the_full_tier(engine, how):
+    with Session(engine) as session:
+        store = Store(session, 's', schema=SCHEMA, paranoia='full')
+        store.add_tuple('group:g#member', 'shared', 'doc:d')
+        session.commit()
+        widx = store.widx
+        proc = DeltaProcessor(widx, parse_openfga_schema(SCHEMA).compiled)
+
+        def add(*t):
+            widx.add_tuple(*t)
+
+        add('...', 'user', 'a', 'member', 'group', 'g')
+        if how == 'savepoint released':
+            with session.begin_nested():
+                add('...', 'user', 'b', 'member', 'group', 'g')
+        elif how == 'savepoint rolled back':
+            savepoint = session.begin_nested()
+            add('...', 'user', 'b', 'member', 'group', 'g')
+            widx.remove_tuple('...', 'user', 'a', 'member', 'group', 'g')
+            savepoint.rollback()
+        elif how == 'cascade inside, rolled back':
+            savepoint = session.begin_nested()
+            add('...', 'user', 'b', 'member', 'group', 'g')
+            proc.run_cascade()
+            savepoint.rollback()
+        elif how == 'two cascades':
+            proc.run_cascade()
+            widx.remove_tuple('...', 'user', 'a', 'member', 'group', 'g')
+        proc.run_cascade()
+        if how.startswith('a rebuild'):
+            rebuild_index(session, 's')                 # commits, and drops the hand write
+        session.commit()
+
+
+def test_an_incremental_build_passes_the_full_tier(engine):
+    """Its backfill reports nothing to a cascade, and owes nothing."""
+    with Session(engine) as session:
+        save_schema(session, 's', SCHEMA)
+        TupleSource(session, 's').add('...', 'user', 'a', 'shared', 'doc', 'd')
+        session.commit()
+        install_paranoia(session, 's', parse_openfga_schema(SCHEMA).schema_info, level='full')
+        assert build_index(session, 's', bulk=False).constructor == 'incremental'
+
+
+def test_a_switch_raises_what_the_guard_finds_after_its_commit(engine, monkeypatch):
+    with Session(engine) as session:
+        store = Store(session, 's', schema=SCHEMA, paranoia='full')
+        store.add_tuple('user:a', 'shared', 'doc:d')
+        real = invariants.check_invariants
+
+        def check(seen, *args, **kwargs):
+            if seen is not session:                     # the check after the commit
+                raise InvariantViolation('planted')
+            real(seen, *args, **kwargs)
+
+        monkeypatch.setattr(invariants, 'check_invariants', check)
+        with pytest.raises(InvariantViolation, match='planted'):
+            set_change_log(session, 's', True)
+        assert _flag(engine, 's') is True               # it had committed
+
+
+def test_a_switch_refuses_an_autocommit_session(engine):
+    with Session(engine) as session:
+        Store(session, 's', schema=SCHEMA)
+    auto = create_engine(engine.url, isolation_level='AUTOCOMMIT')
+    try:
+        with Session(auto) as session:
+            with pytest.raises(WriteLockUnsafe):
+                set_change_log(session, 's', True)
+    finally:
+        auto.dispose()
+    assert _flag(engine, 's') is False
+    assert 'zanzibar_delta_outbox_v2' not in _tables(engine)
+
+
+def test_a_switch_that_fails_leaves_no_table(engine, monkeypatch):
+    with Session(engine) as session:
+        Store(session, 's', schema=SCHEMA).add_tuple('user:a', 'shared', 'doc:d')
+
+        def fail(*args, **kwargs):
+            raise RuntimeError('planted')
+
+        monkeypatch.setattr(build, 'write_snapshot_marker', fail)
+        with pytest.raises(RuntimeError, match='planted'):
+            set_change_log(session, 's', True)
+        assert _flag(engine, 's') is False
+        assert 'zanzibar_delta_outbox_v2' not in _tables(engine)
+
+
+def test_an_index_without_the_source_tables_can_have_its_log_on(engine):
+    with Session(engine) as session:
+        _guarded(session)
+        SchemaRecord.__table__.drop(session.connection())     # type: ignore[attr-defined]
+        session.commit()
+        set_change_log(session, 'g', True)
+        assert _flag(engine, 'g') is True
+
+
+if rdbms_dsn() is not None or rdbms_required():
+    def test_two_stores_can_make_the_table_at_the_same_time(engine):
+        """The second waits for the first one's CREATE TABLE and then has its table."""
+        other = another_engine(engine)
+        try:
+            with Session(engine) as one, Session(other) as two:
+                Store(one, 's', schema=SCHEMA)
+                Store(one, 't', schema=SCHEMA)
+
+                def first(reached, go):
+                    _held_until(one, reached, go)
+                    set_change_log(one, 's', True)
+
+                _race(first, lambda: set_change_log(two, 't', True))
+                assert _flag(engine, 's') is True and _flag(engine, 't') is True
+        finally:
+            other.dispose()
+
+    def test_a_switch_during_a_first_build_finds_no_index_yet(engine):
+        """The index's row is not committed, so there is nothing to switch, or to wait for."""
+        other = another_engine(engine)
+        try:
+            with Session(engine) as session, Session(other) as writer:
+                save_schema(writer, 's', SCHEMA)
+                writer.commit()
+                refused: list = []
+
+                @event.listens_for(writer, 'before_commit', once=True)
+                def _switch(_session):
+                    with pytest.raises(ValueError, match='has no graph index') as got:
+                        set_change_log(session, 's', True)
+                    refused.append(got.value)
+
+                build_index(writer, 's')
+                assert refused
+                set_change_log(session, 's', True)
+                assert _flag(engine, 's') is True
+        finally:
+            other.dispose()

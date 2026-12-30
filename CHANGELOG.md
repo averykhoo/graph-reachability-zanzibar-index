@@ -127,7 +127,9 @@ built after going back).
 
 ### Removing the old tables
 
-By hand, once you will not go back and every store's index is built:
+By hand, once you will not go back and every store's index is built. If code of yours follows the
+change outbox, turn the log on (`set_change_log`) before you drop the old tables: a reader is told
+`SnapshotRequired` at a position from 0.1.x only then.
 
 ```sql
 -- the tables of 0.1.x

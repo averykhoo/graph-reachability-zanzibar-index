@@ -174,7 +174,9 @@ new snapshot. Code that reads the table with its own SQL must do the same when i
 whose `action` is `SNAPSHOT`; if it skips the row, its copy keeps pairs that were revoked.
 
 Delete rows only with `prune_outbox`. If you empty the table yourself on SQLite, its ids start
-at 1 again, and a copy from before that misses changes without an error.
+at 1 again, and a copy from before that misses changes without an error. Dropping the table while
+the log is off, or deleting a store and making one with the same id, can do the same on any
+database: start such a follower from a new copy.
 
 ### When you upgrade
 

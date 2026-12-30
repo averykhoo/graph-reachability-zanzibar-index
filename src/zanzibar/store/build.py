@@ -24,7 +24,8 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any, NamedTuple
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, inspect as sa_inspect, update
+from sqlalchemy.exc import DBAPIError
 from sqlmodel import Session, SQLModel, col, select
 
 from zanzibar._autoflush import own_autoflush
@@ -34,7 +35,7 @@ from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import analyze_table, lock_store_row
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
 from zanzibar.graphindex.invariants import note_built, raise_post_commit_violation
-from zanzibar.graphindex.models import (IndexEntity, IndexStore, Residue,
+from zanzibar.graphindex.models import (DeltaOutbox, IndexEntity, IndexStore, Residue,
                                         change_log_metadata)
 from zanzibar.graphindex.pairstore import delete_row_form
 from zanzibar.graphindex.pairsets import PairSets
@@ -362,6 +363,18 @@ def rebuild_index(session: Session, source_store_id: str, *,
         raise
 
 
+def _make_change_log_table(session: Session) -> None:
+    """Create the log table if it is not there. Another store's first switch may make it at
+    the same time (PostgreSQL): the savepoint keeps this transaction usable then."""
+    conn = session.connection()
+    try:
+        with conn.begin_nested():          # on the connection: no session events
+            change_log_metadata.create_all(conn)
+    except DBAPIError:
+        if not sa_inspect(conn).has_table(str(DeltaOutbox.__tablename__)):
+            raise
+
+
 @own_autoflush(owns=True)
 def set_change_log(session: Session, store_id: str, on: bool) -> None:
     """Switch the change log of the graph index ``store_id`` on or off, and commit. It is off
@@ -379,22 +392,24 @@ def set_change_log(session: Session, store_id: str, on: bool) -> None:
     log simply gets no more rows, and a follower reads empty lists from then on. The table and
     its rows stay. The same value again changes nothing.
 
-    Writers and builds of the store wait until the switch commits. Raises ``ValueError`` when
-    ``store_id`` has no graph index (open its ``Store`` or build it first)."""
+    It takes the index's write lock, so it and a write or build that holds the lock wait for
+    each other. Raises ``ValueError`` when
+    ``store_id`` has no graph index (open its ``Store`` or build it first; a first
+    build that has not committed yet may count as none)."""
     validate_store_id(store_id)
     require_session('set_change_log', session)
     require_bool('set_change_log', 'on', on)
     _require_clean_session(session, 'set_change_log')
     try:
         refuse_autocommit(session)           # or the marker and the switch commit apart
-        lock_source(session, store_id)       # LOCK ORDER in ``lock_source``
+        # The one lock needed: every writer and build reads the setting under it.
         was = lock_store_row(session, store_id)
         if was is None:
             raise ValueError(f'store {store_id!r} has no graph index')
         if was != on:
             old_head = 0
             if on:
-                change_log_metadata.create_all(session.connection())
+                _make_change_log_table(session)
                 old_head = _old_outbox_head(session)
             # A first switch on of an empty index loses nothing; every other switch does.
             if not on or old_head or outbox_watermark(session, store_id) or session.exec(
