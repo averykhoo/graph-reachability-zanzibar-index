@@ -214,9 +214,9 @@ OUTBOX_SNAPSHOT = 'SNAPSHOT'
 
 class DeltaOutbox(SQLModel, table=True):
     """The delta stream: every reachability flip inserts a row
-    inside the writing transaction. The autoincrement id is the cursor; the cascade
-    reads by keyset pagination from its starting watermark. Replayable, memory-flat,
-    and the seam for a future async worker.
+    inside the writing transaction. The autoincrement id is the cursor. The cascade does not
+    read it: it hears the same flips from memory (``unheard.py``). Replayable, and the seam
+    for a future async worker.
 
     A build of the whole index in one step is the exception: it writes ONE row with the
     action ``'SNAPSHOT'`` instead of a row per pair. Everything the stream said before that

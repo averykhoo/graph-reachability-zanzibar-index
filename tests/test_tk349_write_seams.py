@@ -26,7 +26,6 @@ from zanzibar.graphindex import bulk_build as bulk_module
 from zanzibar.graphindex import overlay
 from zanzibar.graphindex.invariants import InvariantViolation, install_paranoia
 from zanzibar.graphindex.models import Node, Residue
-from zanzibar.schema.errors import SnapshotRequired
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import build as store_build
 from zanzibar.store import build_index
@@ -154,22 +153,28 @@ def test_a_build_inside_a_call_and_writes_after_it(tmp_path, level):
         assert differences(fresh, lived) == []
 
 
-def test_a_cascade_does_not_pass_over_a_build(tmp_path):
-    """A cascade that starts below a build made in the same call is refused, as in two calls: the
-    call must not go by the position it noted before the build.
-
-    SABOTAGE, once, 2026-12-25, without ``m.mark = None`` in ``overlay.py::_before_statement``:
-    ``Failed: DID NOT RAISE SnapshotRequired``."""
+def test_a_cascade_after_a_build_in_the_same_call_leaves_it_right(tmp_path):
+    """The cascade hears from memory, not from the outbox a build writes its one marker row to.
+    After a build in the same call it re-derives the write before the build, which is a
+    fixpoint, and derives the write after it, which only the cascade can."""
     with Session(engine_for(tmp_path)) as s:
         _seed_source(s, 'src', SCHEMA, frozenset(), OLD)
         build_index(s, 'src')
         w = _index_of(s, 'src')
-        with w.widx.idx._write_call() as m:
-            start = m.watermark()
+        _source_is(s, 'src', NEW)
+        w.stored = set(OLD)
+        with w.widx.idx._write_call():
+            edges(w, add(bare('u5', 'reader', 'page:p3')))     # written, not yet heard
             _build(w, replaces=True)
-            with pytest.raises(SnapshotRequired):
-                w.proc.run_cascade(start)
-        s.rollback()
+            w.stored = set(NEW)
+            later = add(grant('g1', 'reader', 'p1'))      # written after the build: not derived yet
+            edges(w, later)
+            w.stored |= {raw for _, raw in later}
+            w.proc.run_cascade()
+            _right(w)
+            w.proc.audit_fixpoint()
+        s.commit()
+        _right(w)
 
 
 def test_sabotage_a_call_keeps_what_it_read_before_a_build(tmp_path, monkeypatch):

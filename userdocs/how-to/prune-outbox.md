@@ -73,16 +73,15 @@ position of `0` deletes nothing, and a negative one raises {py:exc}`ValueError`.
 
 ## Choose the position
 
-Pass the lowest position that anything still reading the outbox needs. Rows above it are
-never deleted, and a row that a reader still needs must not be deleted: the change it
-records would be lost, and the `and` / `but not` relations that depend on it would stay
-wrong.
+Rows at or below the position are deleted and rows above it are kept. Pass the lowest
+position that code of yours still has to read from.
 
-For a `Store`, the position read after its last commit is always safe: the library reads
-outbox rows only inside the transaction that wrote them (the `and` / `but not` update, and
-the `"full"` / `"fixpoint"` runtime checks), so a committed row is never needed again. This
-holds for `sync=False` too. If you drive {py:class}`zanzibar.graphindex.DeltaProcessor`
-yourself and hold a position across transactions, pass the lowest position you still hold.
+The library itself needs no row once the transaction that wrote it has committed. The update of
+the `and` / `but not` relations does not read the outbox, and the `"full"` / `"fixpoint"`
+runtime checks read only the rows of the transaction they check. So for a
+{py:class}`~zanzibar.Store`, and for a {py:class}`zanzibar.graphindex.DeltaProcessor` you drive
+yourself, the position read after the last commit is safe, unless code of yours follows the
+outbox. This holds for `sync=False` too.
 
 The prune takes no store lock: it only deletes rows that no reader needs any more. It is
 still a write, so run it in its own transaction, not inside a store's session.

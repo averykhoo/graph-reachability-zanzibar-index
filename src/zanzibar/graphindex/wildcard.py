@@ -137,6 +137,11 @@ class WildcardIndex:
         self.idx = idx
         self.schema_info = schema_info
         idx.derived_families = frozenset(schema_info.derived_families)
+        compiled = schema_info.compiled
+        if idx.derived_families or (compiled is not None and compiled.plans):
+            idx.cascade_hears = True
+        elif idx.cascade_hears is None:
+            idx.cascade_hears = False
         idx.session.info.setdefault(DERIVED_FAMILIES, {})[idx.store_id] = idx.derived_families
         # Mirror-side belt (F1/F2, 2026-07-17): a doubly-bridged shape -- a LITERAL
         # wildcard-userset restriction (T:*#p) that is also an object-wildcard shape --

@@ -29,6 +29,19 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-30 — the cascade hears what changed from memory, not from the outbox
+
+**What changed.** The boolean spec has the cascade read the outbox by keyset pagination from the
+transaction's starting watermark. `src/zanzibar/graphindex/processor.py::DeltaProcessor.run_cascade` now takes
+what its transaction wrote from a per-`Session` set in memory (`src/zanzibar/graphindex/unheard.py::drain`). The
+outbox rows are still written; the watermark argument is ignored.
+
+**Why.** Step 1 of TK-404: the cascade must not depend on rows that a later step may not write.
+
+**Limits.** A change committed by an earlier transaction without a cascade, made through another `Session`,
+or undone or committed by a savepoint or commit of the raw `Connection`, is not heard; `backfill` repairs
+it. The full list is in `CHANGELOG.md`. Pins, with the sabotages: `tests/test_tk404_cascade_memory.py`.
+
 ## 2026-12-27 — `TK-380` / `TK-387`: a graph-index read answers from one moment or refuses
 
 Closes the 2026-12-25 `TK-349` entry below (`TK-355`): no lookup is returned unverified. A check of a stored answer

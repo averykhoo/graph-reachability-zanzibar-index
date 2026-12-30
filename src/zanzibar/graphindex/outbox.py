@@ -98,13 +98,12 @@ def prune_outbox(session: Session, store_id: str, before_watermark: int) -> int:
     """Delete this store's DRAINED outbox rows; return how many were removed.
 
     Nothing deletes outbox rows (table ``zanzibar_delta_outbox_v2``) automatically:
-    every reachability flip stays for the life of the store unless pruned here, even
-    though the cascade reads a row exactly once, in the transaction that wrote it.
+    every reachability flip stays for the life of the store unless pruned here.
 
     WHICH ROWS ARE SAFE, and why. Every consumer in this module's contract is a
     keyset cursor: it reads ``id > cursor`` (``outbox_rows`` / ``drain_deltas``) and
-    then advances the cursor. The cascade reads from the watermark taken before the
-    write, the paranoia checker from the last commit. So a row is drained exactly when its id is ``<= cursor`` for EVERY live
+    then advances the cursor. The cascade does not read the table; the paranoia checker
+    reads it from the last commit. So a row is drained exactly when its id is ``<= cursor`` for EVERY live
     consumer, and this function deletes ``id <= before_watermark`` -- the caller
     supplies that number because only the caller knows its consumers. Pass the
     minimum cursor across them (with one synchronous cascade per write, that is

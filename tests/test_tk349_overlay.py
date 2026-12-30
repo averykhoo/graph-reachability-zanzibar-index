@@ -53,7 +53,7 @@ from tests.cascade_world import World, bare
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, stored_pairs
-from zanzibar.graphindex import core, overlay, pairsets, processor
+from zanzibar.graphindex import core, overlay, pairsets, processor, unheard
 from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.graphindex.invariants import InvariantViolation
@@ -165,19 +165,17 @@ def _edges(w, ops):
 
 def send(w, ops, how='public'):
     """``ops`` as one transaction. ``public``: a call for each edge, then the cascade. ``two``:
-    the same in two halves, each with its cascade, both from the first watermark. ``outer``:
-    one open call round everything. ``outer2``: one open call round two halves, the second
-    watermark read in the middle of it."""
+    the same in two halves, each with its cascade. ``outer``: one open call round everything.
+    ``outer2``: one open call round two halves, each with its cascade."""
     now = set(w.stored)
     halves = [ops] if how in ('public', 'outer') else [ops[:len(ops) // 2], ops[len(ops) // 2:]]
     try:
         first = outbox_watermark(w.session, w.store_id)
-        with (w.widx.idx._write_call() if how.startswith('outer') else nullcontext()) as m:
+        with (w.widx.idx._write_call() if how.startswith('outer') else nullcontext()):
             for part in halves:
-                at = m.watermark() if how == 'outer2' else first
                 for op, t in _edges(w, part):
                     (w.widx.add_tuple if op == 'add' else w.widx.remove_tuple)(*t)
-                w.proc.run_cascade(at)
+                w.proc.run_cascade(first)
         w.session.commit()
     except BaseException:
         w.session.rollback()
@@ -432,21 +430,32 @@ def _one_name(mp):
 
 
 def _unheard_rows(mp):
-    real = Overlay.listen
+    """What was sent before the cascade began is dropped from the unheard set."""
+    real = processor.DeltaProcessor._run_cascade
 
-    def listen(self, start):
-        real(self, start)
-        self.unheard_rows = False
-    mp.setattr(Overlay, 'listen', listen)
+    def run(self, m):
+        unheard.drain(self.session, self.store_id, 1000)
+        real(self, m)
+    mp.setattr(processor.DeltaProcessor, '_run_cascade', run)
 
 
 def _sent_flips_lost(mp):
-    real = Overlay._send_flips
+    """What a send writes while the cascade runs is not fed to the unheard set."""
+    real_run, real_send, inside = processor.DeltaProcessor._run_cascade, Overlay.send, []
 
-    def send_flips(self):
-        real(self)
-        self.unheard_rows = False
-    mp.setattr(Overlay, '_send_flips', send_flips)
+    def run(self, m):
+        inside.append(1)
+        try:
+            real_run(self, m)
+        finally:
+            inside.pop()
+
+    def send(self):
+        if inside:
+            self.fed = len(self.flips)
+        real_send(self)
+    mp.setattr(processor.DeltaProcessor, '_run_cascade', run)
+    mp.setattr(Overlay, 'send', send)
 
 
 def _recorded_as_stored(mp):
@@ -1225,11 +1234,12 @@ def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
 #: SQLite and PostgreSQL. A larger number is a read that was not declared or a second send.
 #: Two adds went down on 2026-12-26 (from 22 and 27): a key that gains an edge is no longer
 #: asked whether its node can be collected (``blocks.py::_write``). "Many pages below one" went
-#: from 31 to 30 on 2026-12-28: its component is solved by depth levels (TK-383).
+#: from 31 to 30 on 2026-12-28: its component is solved by depth levels (TK-383). All went down by
+#: one on 2026-12-30: the cascade no longer reads the outbox position before the write (TK-404).
 STATEMENTS = {
-    'one person, many documents': [32, 41],
-    'one document of a group with many': [40, 43],
-    'many people on one document': [33, 41],
-    'a folder that leads to many documents': [47, 53],
-    'many pages below one': [51, 51],
+    'one person, many documents': [31, 40],
+    'one document of a group with many': [39, 42],
+    'many people on one document': [32, 40],
+    'a folder that leads to many documents': [46, 52],
+    'many pages below one': [50, 50],
 }

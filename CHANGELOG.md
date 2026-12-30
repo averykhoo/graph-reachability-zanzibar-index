@@ -37,6 +37,23 @@ The next version, and a breaking one.
 - Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
   written.
 - `TablesOutdated` is no longer raised. The name stays importable.
+- `DeltaProcessor.run_cascade` no longer reads the delta outbox: it works from what its
+  transaction wrote through the same `Session`, which it keeps in memory, and its argument is
+  optional and ignored. So it no longer hears these changes, and the `and` / `but not` relations
+  then stay as they were (**a revoked permission can stay allowed**):
+  - a write on a bare `ReachabilityIndex` that an earlier transaction committed without a cascade;
+  - a write made through another `Session`, also one on the same connection and transaction;
+  - a write through a `WildcardIndex` built on a schema without `and` / `but not`, over a store
+    whose schema has them;
+  - a cascade that was undone by a savepoint of the raw `Connection` or a `SAVEPOINT` sent as SQL,
+    run again; and a write committed by the raw `Connection` before the `Session` ended.
+
+  Write and run the cascade through one `Session`, in one transaction, and take savepoints with
+  `Session.begin_nested`. To repair a store that such a change reached, call `backfill()` and
+  commit.
+- `run_cascade(0)` on a store built in one step no longer raises `SnapshotRequired`: there is
+  nothing for it to do. A cascade that raised after it had started to take the changes cannot be
+  run again, even when it had changed no row: roll back.
 - A recursive relation now takes all its new grants before it drops the old ones, so a write, a
   removal included, can be refused with `PathCountExceeded` where it was not before; that needs
   about 2^31 grants on one object.

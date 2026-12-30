@@ -624,8 +624,8 @@ Tainted relations compile ahead-of-time into:
   derived relations is one unit solved as a least fixpoint; recursion through a `but not`
   subtrahend is a compile error).
 
-The **delta processor** (`src/zanzibar/graphindex/processor.py`) consumes the closure's own transactional
-outbox (`DeltaOutbox`) and maintains, per derived relation: materialised **derived
+The **delta processor** (`src/zanzibar/graphindex/processor.py`) takes what the transaction's writes
+changed in the closure, which is kept in memory, and maintains, per derived relation: materialised **derived
 edges** for concretely-supported members (only the processor writes them) and a per-object
 **residue** row (`Residue`: `stars` = intensionally covered subject shapes, `neg` =
 star-covered-but-excluded concrete ids). Star-covered members hold **no** edges — they
@@ -637,7 +637,7 @@ read; symbolic (`'*'`) queries read the residue intensionally; ghosts ride the s
 
 * **Write amplification is multiplicative in strata depth.** A leaf flip re-reconciles
   every dependent derived relation up the strata, inside the writing transaction
-  (synchronous v1). The outbox fixes memory, not amplification — a root-folder grant
+  (synchronous v1). Hearing changes in chunks bounds memory, not amplification — a root-folder grant
   still writes O(fan-out) closure rows; that price was accepted when the closure was.
 * **Symbolic writes cost a full-object reconcile**: adding/removing a `T:*` grant that
   feeds a derived relation re-derives every concrete member *with state on that object*

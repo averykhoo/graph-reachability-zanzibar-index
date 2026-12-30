@@ -157,14 +157,15 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 ```{eval-rst}
 .. autoclass:: zanzibar.graphindex.DeltaProcessor
 
-   .. py:method:: run_cascade(txn_start_watermark) -> None
+   .. py:method:: run_cascade(txn_start_watermark=None) -> None
 
       Bring every ``and`` / ``but not`` relation up to date with the edge writes made in
-      this transaction. ``txn_start_watermark`` is :py:func:`outbox_watermark` read
-      before those writes. Call it in the same transaction, after the writes and before
+      this transaction through this ``Session``. It keeps what they changed in memory and does
+      not read the outbox; ``txn_start_watermark`` is accepted and ignored. Call it in the same transaction, after the writes and before
       the commit. If the transaction wrote to the index and neither ``run_cascade`` nor
       ``backfill`` ran after that write, the commit raises :py:exc:`zanzibar.CascadeNotRun`; that check
-      shows a cascade was called, not that it was called with the right watermark.
+      shows a cascade was called. What an earlier transaction committed without one is not
+      brought up to date; ``backfill`` does that.
 
    .. py:method:: backfill(chunk_size=200) -> None
 
@@ -174,8 +175,8 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 
 ## Outbox retention
 
-Every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, which the
-delta processor reads. Nothing deletes those rows for you. A build of the whole index in one
+Every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, for code
+that follows the index. Nothing deletes those rows for you. A build of the whole index in one
 step writes one `SNAPSHOT` row instead.
 
 ```{eval-rst}

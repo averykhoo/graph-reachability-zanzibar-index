@@ -79,7 +79,7 @@ from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
                       InterruptedWrite, PathCountExceeded)
-from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay
+from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay, unheard
 from zanzibar.graphindex.cascade_mark import BUMPED_KEY, _cascade_check_waived, kept_bumps
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.outbox import outbox_watermark
@@ -441,10 +441,10 @@ def test_what_changed_nothing_is_not_refused(world, monkeypatch):
         world.pr.reconcile('doc', 'nothing', '1')
     world.s.commit()
     wm = _revoke(world, cap=0)
-    def busy(rows):
-        raise RuntimeError('busy')
+    def busy(self):
+        raise RuntimeError('busy')                  # before anything is taken
     with monkeypatch.context() as patch, pytest.raises(RuntimeError, match='busy'):
-        patch.setattr(world.pr, '_map_deltas_to_keys', busy)
+        patch.setattr(overlay.Overlay, 'hear', busy)
         world.pr.run_cascade(wm)
     with pytest.raises(CascadeNotRun):                  # still owed, and can still be run
         world.s.commit()
@@ -461,13 +461,13 @@ class Cut(Exception):
     pass
 
 
-def _by_line(fn, at, files):
-    """Run ``fn``, raising ``Cut`` at the ``at``-th distinct line of ``files`` it reaches.
-    False when it has fewer lines."""
+def _by_line(fn, at, files, spare=()):
+    """Run ``fn``, raising ``Cut`` at the ``at``-th distinct line of ``files`` it reaches, the
+    functions named in ``spare`` aside. False when it has fewer lines."""
     seen = set()
 
     def trace(frame, what, _arg):
-        if not frame.f_code.co_filename.endswith(files):
+        if not frame.f_code.co_filename.endswith(files) or frame.f_code.co_name in spare:
             return None
         if what == 'line':
             where = frame.f_code.co_filename, frame.f_lineno
@@ -518,7 +518,11 @@ CUT_CALLS['run_cascade after a reconcile'] = CUT_CALLS['run_cascade']
 
 #: where the cuts land. Rows are changed through ``blocks.py`` and ``overlay.py`` too
 CUT_FILES = {'processor': PROCESSOR, 'blocks': ('/graphindex/blocks.py',),
-             'overlay': ('/graphindex/overlay.py', '/graphindex/pairstore.py')}
+             'overlay': ('/graphindex/overlay.py', '/graphindex/pairstore.py'),
+             'unheard': ('/graphindex/unheard.py',)}
+#: not cut: SQLAlchemy calls it in the middle of ending a transaction, its own flushes' too, so a
+#: raise there leaves the ``Session`` itself unusable. It only drops sets at the root's end.
+SPARE = ('_after_transaction_end',)
 #: (the call that is cut, the files it is cut in, a new processor runs the next cascade)
 CUTS = [(call, 'processor', False) for call in CUT_CALLS] + [
     ('run_cascade', files, new) for files in CUT_FILES for new in (False, True)
@@ -536,7 +540,8 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
         at += step
         wm = _revoke(world, cap=0)
         BEFORE_THE_CUT.get(call, lambda world: None)(world)
-        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, CUT_FILES[files]):
+        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, CUT_FILES[files],
+                        SPARE):
             world.s.rollback()
             break
         # A direct call that is cut told its own processor only what the next cascade must do.
@@ -553,9 +558,58 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
         assert world.answers() == AFTER, f'committed a wrong index, cut at line {at}'
         ended['right'] += 1
         _restore(world)
-    # both happen: before the first write a cut costs nothing, after it a rollback
-    assert ended['refused'] > 20 // step and ended['right'] > 16 // step, ended
+    # both happen: before anything is changed or taken a cut costs nothing, after it a rollback
+    assert ended['refused'] > (0 if files == 'unheard' else 20 // step), ended
+    if files == 'blocks':       # reached only after the cascade has taken what is unheard
+        assert ended['right'] == 0, ended
+    elif files == 'unheard':    # a small file: few lines run before the changes are taken
+        assert ended['right'] > 0, ended
+    else:
+        assert ended['right'] > 16 // step, ended
     world.audit()                                       # after all those rounds
+
+
+@pytest.mark.parametrize('cut_in', ['the savepoint', 'the run after it'])
+def test_cut_a_cascade_of_a_rolled_back_savepoint(world, cut_in):
+    """A cascade in a savepoint that is rolled back, then run again and committed. Cut in the
+    first run, the second must be right; cut in the second, it is refused or right.
+
+    SABOTAGE, RUN 2026-12-30: ``drain`` emptying the set before it counts and keeps it,
+    ``committed a wrong index, cut at line 9``, here in both cases and in the two
+    ``run_cascade-unheard`` cases of the test above.
+    """
+    world.open(tuples=BASE[:3])
+    ended: Counter = Counter()
+    at = 0
+    while True:
+        at += 1
+        wm = _revoke(world, cap=0)
+        run = lambda wm=wm: world.pr.run_cascade(wm)  # noqa: E731
+        sp = world.s.begin_nested()
+        if cut_in == 'the savepoint':
+            cut = _by_line(run, at, CUT_FILES['unheard'], SPARE)
+            sp.rollback()
+        else:
+            run()
+            sp.rollback()
+            cut = _by_line(run, at, CUT_FILES['unheard'], SPARE)
+        if not cut:
+            world.s.rollback()
+            break
+        try:
+            world.pr.run_cascade(wm)
+            world.s.commit()
+        except (InterruptedWrite, CascadeNotRun):
+            assert cut_in != 'the savepoint', at      # its rollback cleared the refusal
+            world.s.rollback()
+            assert world.answers() == BEFORE, at
+            ended['refused'] += 1
+            continue
+        assert world.answers() == AFTER, f'committed a wrong index, cut at line {at}'
+        ended['right'] += 1
+        _restore(world)
+    assert ended['right'] > (8 if cut_in == 'the savepoint' else 0), ended
+    world.audit()
 
 
 # --------------------------------------------------------------------------- #
@@ -1039,8 +1093,10 @@ def test_a_refusal_in_the_block_writer_is_kept(world):
 
 
 def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
-    """Sabotage, permanent: the same steps when no change of a row is counted."""
+    """Sabotage, permanent: the same steps when neither a change of a row is counted nor a
+    taking of the unheard changes. Either one alone still refuses them."""
     monkeypatch.setattr(overlay.Overlay, '_changing', lambda self: None)
+    monkeypatch.setattr(unheard, 'drained', lambda session: 0)
     _refused_in_blocks(world)
     want = _oracle(BLOCKS_DSL, [t for t in BLOCKS_BASE if t != EXEMPT], BLOCKS_RELATIONS)
     assert not want['z'] and world.answers()['z']               # STALE ALLOW
@@ -1048,7 +1104,7 @@ def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
 
 #: methods that change the containers because they have written, or given up, what waits
 _AFTER_SENDING = {'__init__', 'send', '_send_edges', '_send_records', '_send_nodes',
-                  '_insert_edges', '_send_flips', 'forget', 'drop', 'deaf'}
+                  '_insert_edges', '_send_flips', 'forget', 'drop'}
 
 
 def _uncounted(source):
@@ -1114,6 +1170,10 @@ def _savepoint_inside_an_open_call(world):
 
 
 def test_a_savepoint_rolled_back_inside_an_open_call_refuses(world):
+    """SABOTAGE, RUN 2026-12-30: ``run_cascade`` not refusing on a partial call,
+    ``sqlalchemy.orm.exc.ObjectDeletedError: Instance '<Node at ...>' has been deleted, or its
+    row is otherwise not present.``
+    """
     with pytest.raises(InterruptedWrite):
         _savepoint_inside_an_open_call(world)
     world.s.rollback()
@@ -1122,5 +1182,10 @@ def test_a_savepoint_rolled_back_inside_an_open_call_refuses(world):
 
 def test_sabotage_an_open_call_that_is_not_told_commits_wrong_answers(world, monkeypatch):
     monkeypatch.setattr(core, 'refuse_open', lambda session: None)
+    # as the unheard set keeps what a rolled back savepoint wrote, the second cascade would
+    # trip over the call's stale node objects first (ObjectDeletedError)
+    real = unheard.add
+    monkeypatch.setattr(unheard, 'add', lambda session, *a: None
+                        if session.in_nested_transaction() else real(session, *a))
     _savepoint_inside_an_open_call(world)
     assert world.answers() != AFTER

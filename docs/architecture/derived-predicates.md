@@ -55,10 +55,12 @@ whole-schema refusal.
 
 ## Maintain (`src/zanzibar/graphindex/processor.py`)
 
-`DeltaProcessor.run_cascade(txn_start_watermark)` runs inside the writing transaction
+`DeltaProcessor.run_cascade()` runs inside the writing transaction
 (synchronous v1; `_lock_store` already serializes it). Per stratum round: map the
-outbox frontier to keys (§5.2), reconcile each, advance; assert quiescence after
-`len(strata)` rounds.
+frontier to keys (§5.2), reconcile each, advance; assert quiescence after
+`len(strata)` rounds. The frontier is what the transaction's writes changed and no cascade
+has heard, kept in memory (`src/zanzibar/graphindex/unheard.py`), not read from the outbox;
+the watermark argument is accepted and ignored.
 
 * **Deltas are invalidation signals, never state transfers.** Concrete leaf deltas
   take the cheap path (`reconcile_subjects`); symbolic (w-node) deltas, residue-version
@@ -120,4 +122,4 @@ a residue scan (id ∈ upos, or shape ∈ stars ∧ id ∉ neg).
 | space | closure edges | + derived edges (concretely-supported only) + one residue row per (object, relation) |
 
 Write amplification is multiplicative in strata depth — the accepted price of O(1)
-reads. The outbox fixes memory, not amplification.
+reads. Hearing changes in chunks bounds memory, not amplification.

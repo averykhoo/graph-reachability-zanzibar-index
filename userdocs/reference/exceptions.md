@@ -715,8 +715,7 @@ print(missing_id)  # -> 'no-such-store'
    ``and`` / ``but not`` relations, ran no ``DeltaProcessor.run_cascade`` in the same
    transaction after it, so committing would leave the derived relations stale. Raised
    by the commit; the transaction is still open. ``store_ids`` names the stores that
-   owe a cascade. The check shows a cascade was called, not that its watermark was
-   right. A :py:class:`~zanzibar.Store` runs the cascade itself and never raises it.
+   owe a cascade. The check shows only that a cascade was called. A :py:class:`~zanzibar.Store` runs the cascade itself and never raises it.
 
 .. py:exception:: zanzibar.UnloggedTuplesPresent
 

@@ -198,7 +198,7 @@ def test_w6_the_message_names_the_store_and_both_remedies(g):
         g.session.commit()
     msg = str(ei.value)
     assert "'g'" in msg
-    assert 'run_cascade' in msg and 'outbox_watermark' in msg
+    assert 'run_cascade()' in msg and 'outbox_watermark' not in msg   # it reads no outbox
     assert 'roll it back' in msg and 'zanzibar.Store' in msg
 
 

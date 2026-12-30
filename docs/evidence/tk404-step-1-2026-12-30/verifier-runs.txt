@@ -1,0 +1,55 @@
+Round 2 summaries (REPORTED): the last lines of the verifier's out/ logs and its mutation sweep.
+
+== fz_none.log
+NEW seeds 1500 bad 0 {'mode_control_fully': 308, 'writes': 101449, 'sp': 10844, 'release': 1171, 'cascades': 24616, 'pairs': 118570, 'exact': 18541, 'commits': 15059, 'steps': 18000, 'checks': 3785688, 'audits': 24348, 'refused': 598, 'outer': 4359, 'root_end_open': 832, 'notrun': 1061, 'sp_rollback': 3967, 'rb_close': 626, 'mode_create_savepoint': 338, 'rb_flush': 592, 'rb_deep': 218, 'mode_own': 854, 'bare_backfill': 12, 'rb_with': 419, 'close_left_a_debt': 95, 'rel_deep': 65}
+
+== fz_both.log
+NEW seeds 1600 bad 0 {'mode_own': 927, 'sp': 11488, 'writes': 106588, 'outer': 4549, 'rb_flush': 2578, 'sp_rollback': 8559, 'commits': 15359, 'steps': 19200, 'checks': 3974160, 'audits': 25596, 'cascades': 24940, 'pairs': 119109, 'exact': 15099, 'cut_cascade_sp': 2028, 'rb_deep': 567, 'cut_write_sp': 2196, 'cut_missed': 1325, 'release': 1254, 'cut_cascade_root': 1398, 'rerun_refused': 709, 'rb_with': 871, 'root_end_open': 1004, 'notrun': 1084, 'mode_control_fully': 341, 'rerun_ok': 689, 'mode_create_savepoint': 332, 'refused': 612, 'rel_deep': 61, 'bare_backfill': 16}
+
+== fz_pg.log
+NEW seeds 420 bad 0 {'mode_own': 248, 'writes': 28263, 'cascades': 6658, 'pairs': 32491, 'exact': 3999, 'sp': 2973, 'commits': 4049, 'steps': 5040, 'checks': 1056144, 'audits': 6816, 'sp_rollback': 2245, 'outer': 1214, 'cut_write_sp': 592, 'notrun': 302, 'cut_cascade_root': 354, 'rerun_refused': 198, 'rb_flush': 623, 'mode_control_fully': 87, 'cut_cascade_sp': 525, 'cut_missed': 318, 'release': 334, 'root_end_open': 229, 'mode_create_savepoint': 85, 'rerun_ok': 156, 'rel_deep': 21, 'rb_with': 227, 'rb_deep': 140, 'refused': 177, 'bare_backfill': 5}
+
+== fz_pg_none.log
+NEW seeds 200 bad 0 {'mode_own': 135, 'writes': 13673, 'steps': 2400, 'checks': 499944, 'audits': 3204, 'sp': 1402, 'sp_rollback': 502, 'cascades': 3419, 'pairs': 15249, 'commits': 1953, 'exact': 2554, 'outer': 618, 'notrun': 136, 'rb_flush': 69, 'rel_deep': 10, 'release': 150, 'refused': 84, 'root_end_open': 130, 'mode_control_fully': 34, 'rb_with': 43, 'rb_close': 86, 'mode_create_savepoint': 31, 'close_left_a_debt': 12, 'rb_deep': 27}
+
+== fs_lite.log
+STORE seeds 400 bad 0 {'writes': 6979, 'checks': 693336, 'audits': 4436, 'catch_up': 2014, 'rebuild': 479, 'RuntimeError': 345, 'AdmissionRejected': 48}
+
+== fs_pg.log
+STORE seeds 150 bad 0 {'writes': 2651, 'checks': 267594, 'audits': 1708, 'catch_up': 711, 'rebuild': 191, 'AdmissionRejected': 15, 'RuntimeError': 130}
+
+== ex6.log
+9216 {'ok': 1468, 'n/a': 7748} 883
+
+== sab3.log
+RED  S2 merge back overwrites | test_tk404_cascade_memory: 1 ['test_what_is_given_back_joins_what_was_written_since']
+RED  S2b merge back keeps only what came since | test_tk404_cascade_memory: 1 ['test_what_is_given_back_joins_what_was_written_since']
+RED  S4 active entries dropped | test_tk404_cascade_memory: 8 ['test_a_cascade_rolled_back_by_a_savepoint_hears_again', 'test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again', 'test_two_cascades_of_savepoints_both_rolled_back']
+RED  S0 old drain order (empty, keep, count) | test_tk357_cut_cascade: 1 ['test_cut_at_every_line_then_cascade_and_commit[run_cascade-unheard-same]']
+RED  N1 release drops instead of re-homing | test_tk404_cascade_memory: 1 ['test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again']
+GREEN N2 active = innermost savepoint only | 
+RED  N3 drain does not give back | test_tk404_cascade_memory: 7 ['test_a_cascade_rolled_back_by_a_savepoint_hears_again', 'test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again', 'test_two_cascades_of_savepoints_both_rolled_back']
+RED  N4 give back after the emptiness test | test_tk404_cascade_memory: 5 ['test_a_cascade_rolled_back_by_a_savepoint_hears_again', 'test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again', 'test_a_rollback_gives_back_only_its_own_and_keeps_the_outer_ones']
+RED  N5 re-homed to the root, not the parent | test_tk404_cascade_memory: 1 ['test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again']
+GREEN N6 release re-homes every entry | 
+RED  N7 kept not cleared at the root end | test_tk404_cascade_memory: 3 ['test_nothing_is_kept_past_the_transaction[commit]', 'test_nothing_is_kept_past_the_transaction[rollback]', 'test_nothing_is_kept_past_the_transaction[close]']
+RED  N8 give back forgets the list before merging | test_tk357_cut_cascade: 1 ['test_cut_a_cascade_of_a_rolled_back_savepoint[the']
+GREEN N9 give back only the drained store | 
+RED  N10 hearing not restored after a build | test_tk404_cascade_memory: 1 ['test_a_build_one_tuple_at_a_time_keeps_no_changes']
+RED  N11 processor made after hearing is off | test_tk404_cascade_memory: 1 ['test_a_build_one_tuple_at_a_time_keeps_no_changes']
+RED  N12 kept shares the dict that is read | test_tk404_cascade_memory: 10 ['test_a_cascade_rolled_back_by_a_savepoint_hears_again', 'test_a_cascade_in_a_released_savepoint_of_a_rolled_back_one_hears_again', 'test_two_cascades_of_savepoints_both_rolled_back']
+GREEN N13 drained not counted in a savepoint | 
+
+== round 1: fz-A..D, fs-sq, fs-pg
+-- fz-A.txt
+NEW seeds 1500 bad 0 {'writes': 101750, 'sp': 10673, 'cascades': 24947, 'pairs': 122561, 'exact': 18768, 'commits': 15786, 'steps': 18000, 'checks': 3785688, 'audits': 24348, 'refused': 570, 'outer': 4496, 'sp_rollback': 4118, 'notrun': 1131, 'bare_backfill': 16}
+-- fz-B.txt
+NEW seeds 1500 bad 0 {'sp': 10742, 'writes': 99622, 'outer': 4321, 'sp_rollback': 8626, 'cascades': 23952, 'pairs': 116244, 'commits': 15249, 'steps': 18000, 'checks': 3726384, 'audits': 24000, 'cut_cascade_root': 1340, 'rerun_refused': 723, 'cut_write_sp': 2053, 'cut_cascade_sp': 1964, 'exact': 14387, 'notrun': 1043, 'cut_missed': 1210, 'rerun_ok': 617, 'refused': 624, 'bare_backfill': 7}
+-- fz-C.txt
+NEW seeds 500 bad 0 {'writes': 34037, 'outer': 1455, 'cascades': 8306, 'pairs': 42169, 'commits': 5228, 'steps': 6000, 'checks': 1240488, 'audits': 8028, 'exact': 6300, 'sp': 3609, 'sp_rollback': 1405, 'refused': 197, 'notrun': 352, 'bare_backfill': 5}
+-- fz-D.txt
+NEW seeds 300 bad 0 {'writes': 20001, 'cascades': 4766, 'pairs': 23081, 'exact': 2852, 'commits': 3024, 'steps': 3600, 'checks': 733104, 'audits': 4704, 'cut_write_sp': 430, 'sp_rollback': 1710, 'sp': 2123, 'cut_cascade_sp': 383, 'cut_missed': 272, 'notrun': 206, 'cut_cascade_root': 249, 'rerun_refused': 146, 'outer': 854, 'rerun_ok': 103, 'refused': 122, 'bare_backfill': 1}
+-- fs-sq.txt
+STORE seeds 400 bad 0 {'writes': 6979, 'checks': 693336, 'audits': 4436, 'catch_up': 2014, 'rebuild': 479, 'RuntimeError': 345, 'AdmissionRejected': 48}
+-- fs-pg.txt
+STORE seeds 150 bad 0 {'writes': 2649, 'checks': 258156, 'audits': 1643, 'catch_up': 733, 'AdmissionRejected': 11, 'RuntimeError': 123, 'rebuild': 189}

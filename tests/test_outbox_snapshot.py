@@ -343,14 +343,15 @@ def test_ids_go_on_rising_after_a_build_that_is_pruned_at_once(engine):
     assert {d.action for d in drain_deltas(session, 's', cursor)} == {'REMOVED'}
 
 
-def test_a_cascade_from_before_a_build_is_refused_not_skipped(engine):
-    """``run_cascade(0)`` used to derive everything again from a build's rows. Without them it
-    would do nothing and say nothing; ``backfill`` is the call for it."""
+def test_a_cascade_after_a_build_has_nothing_to_do(engine):
+    """The cascade does not read the outbox: after a build in an earlier transaction it hears
+    nothing and leaves what the build derived, which is a fixpoint. ``backfill`` is the call
+    that derives everything again."""
     session, (_, widx, ruleset) = _built_in_place(engine)
     proc = DeltaProcessor(widx, ruleset.compiled)
-    with pytest.raises(SnapshotRequired, match=r'backfill\(\)'):
-        proc.run_cascade(0)
-    session.rollback()
+    proc.run_cascade(0)
+    proc.audit_fixpoint()
+    session.commit()
     proc.backfill()
     proc.audit_fixpoint()
     session.commit()

@@ -329,8 +329,7 @@ These break less code, but look for them:
   {py:meth}`zanzibar.graphindex.DeltaProcessor.run_cascade` after its last write, now gets
   {py:exc}`zanzibar.CascadeNotRun` at the commit. On 0.0.x that commit went through and the
   index gave wrong answers from then on. The transaction is still open when the error is
-  raised. Call `run_cascade` in the same transaction, passing the `outbox_watermark` read
-  before the first write, or use a `Store`, which does this for you. See
+  raised. Call `run_cascade` in the same transaction, after the writes, or use a `Store`, which does this for you. See
   [Do not drive the graph index on its own](backends-direct.md#do-not-drive-the-graph-index-on-its-own).
 - A write refused with {py:exc}`zanzibar.ClosureFanoutExceeded` is now refused before the
   graph index reads the rows it would have touched, so the refusal is much cheaper. The
