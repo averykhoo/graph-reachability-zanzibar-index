@@ -46,6 +46,10 @@ The next version, and a breaking one.
 
 ### Fixed
 
+- Removing access from many objects at once (a member leaves a group, a restriction is undone)
+  no longer sends statements that grow with the square of the number of objects.
+- A write that gives or restores a permission on many objects at once inserts their graph nodes
+  together, with far fewer statements than one object at a time.
 - A check on a large store no longer gets slower with the number of stored tuples. Opening a store
   loaded every tuple as an ORM object and left the session's identity map large for good, so every
   later commit or rollback was slower (about 9 ms of each at 3.7 million tuples). Opening now takes

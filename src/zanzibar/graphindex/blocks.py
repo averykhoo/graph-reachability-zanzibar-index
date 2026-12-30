@@ -16,8 +16,9 @@ refused.
 
 For each piece of a stratum that fits the overlay's bound: state what will be read, read it all
 together, close the overlay (``Overlay.closed``: a read of something new raises
-``UndeclaredRead``), evaluate, then write: every record, then every edge, then the nodes nobody
-needs. The keys given do not read each other's answers, so any cut is right.
+``UndeclaredRead``), evaluate, then write: the missing object nodes together, every record, then
+every edge, then the nodes nobody needs. The keys given do not read each other's answers, so any
+cut is right.
 """
 # Provenance: docs/tk349-blocks-in-src-2026-12-26.md; section 13 of
 # docs/tk349-fastest-glue-plan-2026-12-25.md.
@@ -164,6 +165,7 @@ def _read(proc: DeltaProcessor, m: Overlay, scopes: Mapping[Key, Scope], *,
     answers does. None, and not complete, when these are more closure pairs than the bound and
     ``whole`` is not set."""
     tainted, shapes = proc.compiled.tainted, proc.subject_shapes
+    m.alike.clear()         # this piece's ids only, or each question asks about all so far (TK-403)
     proc._read_structure(m, scopes)
     objects = {k: _Object(k, proc._operands_of(k)) for k in scopes}
     named: dict[tuple, list[_Object]] = {}
@@ -586,6 +588,19 @@ class _Piece:
 # What is written
 # --------------------------------------------------------------------------- #
 
+def _create_objects(m: Overlay, changes: list[_Change]) -> None:
+    """Create together the missing object nodes of the keys that are about to get an edge or a
+    record, which ``idx.node`` would create one at a time (TK-403). Exactly those: a node made
+    here holds an edge or a residue when ``_write`` returns, and one cut off before that is in a
+    transaction that refuses to commit."""
+    keys = [(rel, t, name, '') for c in changes
+            if c.add or c.add_gone or c.recording or c.stars or c.neg or c.upos
+            for t, rel, name in (c.key,) if name != '*']       # ``idx.node`` refuses that one
+    have = m.find(keys)
+    if new := [k for k in keys if k not in have]:
+        m.create(new, False)
+
+
 def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> set[Key]:
     """Every record, then every new edge, then every edge that goes, then the nodes nobody needs
     any more. The canonical form of ``DeltaProcessor._record_answers``, step by step.
@@ -599,6 +614,7 @@ def _write(proc: DeltaProcessor, m: Overlay, changes: list[_Change]) -> set[Key]
     dropped: list[tuple[_Change, set[int]]] = []
     public: list[Key] = []
     moved: set[Key] = set()
+    _create_objects(m, changes)
     for c in changes:
         t, rel, name = c.key
         for s, node, excluded in c.recording:

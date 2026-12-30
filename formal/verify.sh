@@ -782,7 +782,7 @@ MIN_CONF_ALL=1297
 #   tests/test_tk349_statement_lint.py (2, its statement deleted) and tests of rows-only behaviour.
 # RAISED 2026-12-29 (TK-372 step S10) by one: tests/test_tk372_old_index_refused.py runs the delete statements for
 #   the 0.1.x tables with foreign keys enforced. `pytest tests/ -q --collect-only` -> 8510.
-MIN_TESTS_ALL=8510
+MIN_TESTS_ALL=8520
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -913,8 +913,12 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # RAISED 2026-12-29 (TK-372 step S10): 2996 -> 2997 collected, the delete statements for the 0.1.x tables. Held
 #   stays 2393: that test holds a connection, and the residue-grant unit in tests/test_tk369_pair_reads.py now needs
 #   none (PostgreSQL 16: 14 held of 14, and 37 of 38).
-MIN_PG_ALL=2997
-MIN_PG_ON_SERVER=2393
+# RAISED 2026-12-30 (TK-403 step 1) by tests/test_tk403_bulk_steps.py: 5 collected, 1 holds a connection (that module
+#   alone on PostgreSQL 16).
+# RAISED 2026-12-30 (TK-403 step 2): 3002 -> 3007 collected, 2394 -> 2395 held a connection, five more tests in the
+#   same module, one of them on the server.
+MIN_PG_ALL=3007
+MIN_PG_ON_SERVER=2395
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

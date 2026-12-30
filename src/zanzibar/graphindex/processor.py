@@ -719,7 +719,7 @@ class DeltaProcessor:
         m.load_nodes(sorted({i for r in everyone for i in r.people()}))
         # -- for the writes: what the objects lead to, and the pairs there --
         public = {r.records[r.key] for r in reads if r.key in r.records}
-        m.alike |= public | subjects
+        m.alike = public | subjects         # replaces the last group's (TK-403)
         if m.read_out(public, m.bound) and subjects:
             targets = public | {p.o for i in public for p in m.out(i)}
             if len(subjects) * len(targets) <= m.bound:
