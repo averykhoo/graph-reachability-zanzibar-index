@@ -1,9 +1,13 @@
-"""A cost of the block cascade that grew with the square of the keys (``graphindex/overlay.py``;
-TK-403): ``Overlay.alike``, the ids a batched read ahead asks about along with the one it needs,
-holds the piece in hand, and no answer depends on what it holds.
+"""Two costs of the block cascade that grew with the number of keys (``graphindex/blocks.py``,
+``overlay.py``; TK-403 steps 1 and 2), and what must not change with them:
+
+* ``Overlay.alike`` holds the piece in hand, so a batched read ahead asks about each key a
+  bounded number of times; no answer depends on what it holds;
+* the object nodes a piece is about to fill are created in one call; the rows, the outbox and
+  the answers are those of one ``idx.node`` a key, and nothing is left that was not before.
 
 Measurements and design: the TK-403 task. With ``ZANZIBAR_TEST_DSN`` set,
-``..._on_the_database_of_the_run`` runs on that server.
+``..._on_the_database_of_the_run`` run on that server.
 """
 
 import random
@@ -19,8 +23,10 @@ from tests import test_tk349_overlay as ov
 from tests.cascade_world import World, engine_for
 from tests.test_matrix import AdmissionRejected
 from zanzibar.graphindex import blocks, core, overlay
-from zanzibar.graphindex.models import Node
+from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.processor import DeltaProcessor
+from zanzibar.schema import Entity, RelationalTriple
 
 #: one derived relation, viewed directly: removing a person leaves each key to be asked whether
 #: a residue names it
@@ -33,6 +39,20 @@ type doc
     define g: [user]
     define view: g but not no
 '''
+#: a grant on one folder makes a derived node on every document in it
+FOLDER = '''model
+  schema 1.1
+type user
+type folder
+  relations
+    define viewer: [user]
+type doc
+  relations
+    define parent: [folder]
+    define no: [user]
+    define view: viewer from parent but not no
+'''
+
 
 @pytest.fixture
 def memory():
@@ -206,3 +226,160 @@ def test_histories_do_not_depend_on_alike_on_the_database_of_the_run(tmp_path, m
     got = [_run_history(engine, 1, monkeypatch, mode, 's')
            for mode in ('as written', 'nothing', 'everything')]
     assert got[0] is not None and got[0] == got[1] == got[2]
+
+
+# --------------------------------------------------------------------------- #
+# Nodes created together
+# --------------------------------------------------------------------------- #
+
+def _written(w, user, docs):
+    """``user`` g each of ``docs`` documents, with the cascade still to run."""
+    wm = outbox_watermark(w.session, w.store_id)
+    for i in range(docs):
+        for d in w.rs.apply(RelationalTriple(Entity('user', user), 'g', Entity('doc', f'd{i}'),
+                                             Ellipsis)):
+            w.widx.add_tuple('...', d.subject.type, d.subject.name, d.relation, d.object.type,
+                             d.object.name)
+    return wm
+
+
+def _cascade_inserts(memory, docs):
+    """Statements of one cascade that insert nodes and what comes with them, when it makes
+    ``docs`` derived nodes."""
+    w = memory(DIRECT)
+    wm = _written(w, 'u', docs)
+    wanted = ('INSERT INTO zanzibar_node_v2', 'INSERT INTO zanzibar_reach_family_v2',
+              'INSERT INTO zanzibar_index_entity_v2')
+    n = _statements(w, lambda: w.proc.run_cascade(wm), lambda s: s.startswith(wanted))
+    w.session.commit()
+    w.stored = {cw.bare('u', 'g', f'doc:d{i}') for i in range(docs)}
+    assert w.diffs([('...', 'user', p, 'view', 'doc', f'd{docs - 1}')
+                    for p in ('u', 'x')]) == ([], [])
+    return n
+
+
+def test_creating_a_pieces_nodes_costs_the_same_for_any_number_of_them(memory):
+    """A cascade that makes 20 or 200 derived nodes sends the same statements that insert them.
+
+    Sabotage, 2026-12-30, SQLite: ``_create_objects`` not called -> ``AssertionError:
+    (40, 400)  assert 400 == 40``; ``sort_by_parameter_order=True`` back in
+    ``Overlay.create`` -> ``AssertionError: (21, 201)  assert 201 == 21``."""
+    small, big = (_cascade_inserts(memory, n) for n in (20, 200))
+    assert big == small, (small, big)
+
+
+def test_create_answers_in_the_order_asked(memory):
+    """Sabotage, 2026-12-30, SQLite: ``made = list(got.values())[::-1]`` ->
+    ``At index 0 diff: ('view', 'doc', '7', '') != ('view', 'doc', '5', '')``."""
+    w = memory(FOLDER)
+    keys = [('view', 'doc', str(i), '') for i in (5, 1, 9, 3, 7)]
+    with overlay.write_call(w.session, w.store_id) as m:
+        made = m.create(keys, False)
+        assert [(n.predicate, n.type, n.name, n.wildcard) for n in made] == keys
+        assert len({n.id for n in made}) == len(keys)
+    w.session.rollback()
+
+
+#: each batch creates object nodes a different way: by edges, by a star alone, by an exception
+#: under a star, by a userset that is recorded; and then takes them away
+STARRY = '''model
+  schema 1.1
+type user
+type group
+  relations
+    define member: [user]
+type folder
+  relations
+    define viewer: [user, user:*, group#member]
+type doc
+  relations
+    define parent: [folder]
+    define no: [user]
+    define view: viewer from parent but not no
+'''
+
+
+def _starry_batches():
+    docs = [f'd{i}' for i in range(5)]
+    seed = [('add', ('...', 'folder', 'f', 'parent', 'doc', d)) for d in docs]
+    seed += [('add', cw.bare('a', 'member', 'group:g'))]
+    batches = [seed]
+    for raw in (cw.bare('u', 'viewer', 'folder:f'), cw.bare('*', 'viewer', 'folder:f'),
+                ('member', 'group', 'g', 'viewer', 'folder', 'f')):
+        batches += [[('add', raw)], [('add', cw.bare('b', 'no', 'doc:d1'))],
+                    [('remove', cw.bare('b', 'no', 'doc:d1'))], [('remove', raw)]]
+    return batches
+
+
+def _starry(engine, mp, together, tag):
+    w = World(engine, STARRY, store_id=f'{tag}{together}', paranoia='off')
+    with closing(w), mp.context() as m:
+        if not together:
+            m.setattr(blocks, '_create_objects', lambda *a: None)
+        seen = []
+        for ops in _starry_batches():
+            last = outbox_watermark(w.session, w.store_id)
+            ov.send(w, ops)
+            grid = [(*s, 'view', 'doc', d) for d in ('d0', 'd1', 'd4')
+                    for s in (('...', 'user', 'a'), ('...', 'user', 'b'), ('...', 'user', 'u'),
+                              ('...', 'user', '*'), ('member', 'group', 'g'))]
+            assert w.diffs(grid) == ([], [])
+            assert _unheld(w) == set()
+            seen.append((w.rows(), w.outbox(last)))
+        return seen
+
+
+def _unheld(w):
+    """Object nodes of the derived relation with neither an edge nor a residue."""
+    held = {r.object_node_id for r in w.session.exec(
+        select(Residue).where(Residue.store_id == w.store_id))}
+    return {(n.type, n.name) for n in w.session.exec(
+        select(Node).where(Node.store_id == w.store_id, Node.predicate == 'view'))
+        if not n.reference_count and n.id not in held}
+
+
+def test_nodes_created_together_leave_what_one_at_a_time_leaves(monkeypatch):
+    """Rows and outbox after each batch, and no derived node without an edge or a residue.
+
+    Sabotage, 2026-12-30, SQLite: a second node created beside each one ->
+    ``assert {('doc', 'd0x...'doc', 'd4x')} == set()``. (Creating them ``implicit`` stays
+    green: every filler then asks for ``implicit=False``.)"""
+    engine = cw._memory_engine(None)
+    assert _starry(engine, monkeypatch, True, 'm') == _starry(engine, monkeypatch, False, 'm')
+
+
+def test_nodes_created_together_on_the_database_of_the_run(tmp_path, monkeypatch):
+    engine = engine_for(tmp_path)
+    assert _starry(engine, monkeypatch, True, 's') == _starry(engine, monkeypatch, False, 's')
+
+
+class _Cut(Exception):
+    pass
+
+
+def test_a_call_cut_after_the_nodes_were_created_commits_none_of_them(memory, monkeypatch):
+    """The people of the second key are never written: the commit is refused, and after the
+    rollback the store is as it was.
+
+    Sabotage, 2026-12-30, SQLite: ``_create_objects`` not called -> ``assert 0 == 3``;
+    ``run_cascade`` without ``_refused_if_cut`` and with its debt cleared at the start ->
+    ``Failed: DID NOT RAISE Exception`` (either guard alone still refuses)."""
+    w = memory(DIRECT)
+    w.run(('add', cw.bare('v', 'g', 'doc:d9')))
+    before = w.rows()
+    real, calls = DeltaProcessor._write_derived_people, []
+
+    def cut(self, people, key, add):
+        calls.append(key)
+        if len(calls) > 1:
+            raise _Cut
+        return real(self, people, key, add)
+    monkeypatch.setattr(DeltaProcessor, '_write_derived_people', cut)
+    wm = _written(w, 'u', 4)
+    with pytest.raises(_Cut):
+        w.proc.run_cascade(wm)
+    assert len(_unheld(w)) == 3, 'the nodes were not created ahead: this cut shows nothing'
+    with pytest.raises(Exception, match=r'(?i)cascade|did not finish'):
+        w.session.commit()
+    w.session.rollback()
+    assert w.rows() == before

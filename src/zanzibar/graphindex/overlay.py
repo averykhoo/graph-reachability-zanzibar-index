@@ -822,13 +822,15 @@ class Overlay:
         # Not a flush: one that is interrupted leaves its cursor open for as long as the
         # transaction is remembered (``Mark``), and on SQLite the database locked with it.
         with self.ours():
-            made = list(self.session.execute(
+            # The rows come back in any order and are matched by key: asked in the order of
+            # the parameters, SQLite inserts one row a statement.
+            got = {(x.predicate, x.type, x.name, x.wildcard): x for x in self.session.execute(
                 # populate_existing: after a rolled back savepoint the session can still
                 # hold an object with the id that SQLite now gives out again.
-                insert(Node).returning(Node, sort_by_parameter_order=True)
-                .execution_options(populate_existing=True),
+                insert(Node).returning(Node).execution_options(populate_existing=True),
                 [{'store_id': self.store_id, 'predicate': p, 'type': t, 'name': n,
-                  'wildcard': w, 'implicit': implicit} for p, t, n, w in keys]).scalars())
+                  'wildcard': w, 'implicit': implicit} for p, t, n, w in keys]).scalars()}
+        made = [got[k] for k in keys]
         note_node_writes(self.session, self.store_id, made, made=True)
         with self.ours():
             self.pairs.nodes_born(made)
