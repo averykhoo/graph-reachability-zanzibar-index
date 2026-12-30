@@ -1,0 +1,25 @@
+The verifier's notes, both rounds, as it wrote them (REPORTED: not re-run by the builder).
+
+# TK-404 step 1 verify notes
+- F1 (RUN): unheard.py::drain takes the set out (line 113) BEFORE it counts the drain (114) and keeps it for the savepoint (117). An Exception at 114/125 at the root, or anything at 114-117/125 in a savepoint then rolled back, => cascade run again hears nothing, commits STALE ALLOW. repro cut.py / cut_root.py. Base: outbox rows survived.
+- F2 (RUN): Unheard.add line 66/67: numbers before subjects. cut there in a savepoint => next subject takes the number => stale allow (cut.py write2, 1 of 54).
+- Fixed ordering in fx/ : 0 stale of all cuts.
+- F3 (RUN probe.py): cross-transaction / raw savepoint / other session: silently stale where base was right. userdocs/how-to/prune-outbox.md still documents "hold a position across transactions".
+- stale docs: tables.md:78, prune-outbox.md:76-86, exceptions.md:718, README.md:627, boolean-operators
+- F4: tk357 cut test: old bound >16//step holds everywhere but `blocks` (exactly 0): measured sqlite 31,10(step4),31,62,62; PG 4,5,4,7,7 (step 8, bound 2). weakening not needed. CUT_FILES lacks unheard.py: adding it turns red at once (line 5) = F1.
+- lint all rc 0
+- SQLite full: 8546/8551 passed, 5 failed all test_tasktool (same 5 on base 9df6d8a). conformance 558 passed 739 skipped (no Lean binary).
+- fuzz: A commit no cuts sqlite 1500 seeds/18000 txns 0 bad; C commit PG 500/6000 0 bad; B fixed+cuts sqlite 1500 0 bad; D fixed+cuts PG 300 0 bad; Store fuzz 400 sqlite + 150 PG 0 bad.
+- sabotage: S2,S2b,S4 caught by NOTHING in 25 modules and give stale ALLOW (s2.py). S5,S7,S8 uncaught, no wrong answer found.
+- PG 87/87 modules, 3034 passed 4 skipped; tk347 50 passed. cleaned up.
+
+# Round 2 (c33d1c8)
+- cut/cut_root/s2/s8: no stale. p2.py directed savepoint cases: same answers as base (base = 9df6d8a). p3.py builds, repairs, end cuts: all right.
+- close() of a savepoint with a cascade in it, then commit without another cascade: stale on base AND new (pre-existing).
+- docs/architecture/derived-predicates.md:60 and :123 still say the cascade reads the outbox (stale, minor).
+- lints: handoff_lint, doc_counts, anchor_check, claim_rot, lint_gate, engine lint all rc 0.
+- running: run_fz.sh (out/f*.log), sab3.py (out/sab3.log), mods.sh (mods/res)
+- ex.py: every savepoint sequence to length 6 (9216, 1468 runnable): 0 wrong.
+- sab3.py: S2 S2b S4 S0 N1 N3 N4 N5 N7 N8 red. N2 green (only over-hears, reasoned). N6 GREEN and a REAL test gap: _after_commit re-homing entries of OTHER savepoints gives a stale ALLOW (n6.py: savepoint rolled back after a cascade, sibling released before the next cascade, outer open). Shipped code right.
+- sab3: N10 N11 N12 red. N9 (entry of a second store lost at give back) GREEN, real gap: stale ALLOW (n9.py second_store_rolled_back). N13 (drain in a savepoint not counted) GREEN, real gap: cut cascade, savepoint RELEASED, run again: 24 of 39 cuts commit a stale ALLOW (n9.py). Shipped code right in both.
+- FINAL: fuzz/fs/modules all 0 bad; verdict MERGE AFTER FIXES (tests and docs only)

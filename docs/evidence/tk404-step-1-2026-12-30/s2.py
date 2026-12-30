@@ -1,0 +1,7 @@
+import sys; exec(open(__file__.rsplit('/', 1)[0] + '/probe.py').read().split('@probe')[0])
+e=eng(); s,w,p=base(e); put(w,'c','g'); p.run_cascade(); s.commit()
+put(w,'a','no'); sp=s.begin_nested(); p.run_cascade(); put(w,'c','no'); p.run_cascade(); sp.rollback(); p.run_cascade(); s.commit()
+print('a', view(e), '(want False)  c', view(e,'c'), '(want True)')
+e=eng(); s,w,p=base(e); put(w,'c','g'); p.run_cascade(); s.commit()
+put(w,'a','no'); s1=s.begin_nested(); p.run_cascade(); s2=s.begin_nested(); put(w,'c','no'); p.run_cascade(); s2.rollback(); s1.rollback(); p.run_cascade(); s.commit()
+print('S4 case: a', view(e), '(want False)  c', view(e,'c'), '(want True)')

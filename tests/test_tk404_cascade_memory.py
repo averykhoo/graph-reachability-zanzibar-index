@@ -17,7 +17,7 @@ from tests import test_tk349_ordered_solve as worlds
 from tests.cascade_world import World, bare
 from tests.oracle import Oracle, OracleTuple
 from tests.test_bulk_build import _seed_source
-from tests.test_tk357_cut_cascade import Cut, _by_line
+from tests.test_tk357_cut_cascade import SPARE, Cut, _by_line
 from tests.test_tk383_outbox_chunks import _history
 from zanzibar import CascadeNotRun
 from zanzibar._interrupt import InterruptedWrite
@@ -414,6 +414,68 @@ def test_write_calls_one_after_another_then_one_cascade(world):
 
 def test_two_stores_in_one_session(world):
     first = _ready(world)
+    second = _second(world, first)
+    first.session.commit()
+    for w in (first, second):
+        _write(w, BAN_A)
+    second.proc.run_cascade()
+    first.proc.run_cascade()
+    first.session.commit()
+    assert _wrong(first) == [] and _wrong(second) == []
+
+
+def test_a_cascade_cut_in_a_released_savepoint_is_refused_or_right(world):
+    """The savepoint is released, not rolled back, so nothing is given back: a cut after the
+    changes were taken has to be refused, although no row was changed yet.
+
+    SABOTAGE, RUN 2026-12-30: ``drain`` counting itself only outside a savepoint,
+    ``AssertionError: 13`` (the cut line), ``assert [('...', 'use... 'page', 'p')] == []``.
+    """
+    ended = {'right': 0, 'refused': 0}
+    at = 0
+    while True:
+        at += 1
+        w = _ready(world)
+        _write(w, BAN_A)
+        sp = w.session.begin_nested()
+        cut = _by_line(w.proc.run_cascade, at, ('/graphindex/unheard.py',), SPARE)
+        try:
+            sp.commit()
+            w.proc.run_cascade()
+            w.session.commit()
+        except (InterruptedWrite, CascadeNotRun):
+            w.session.rollback()
+            w.stored.discard(BAN_A[1])
+            ended['refused'] += 1
+        else:
+            ended['right'] += 1
+        assert _wrong(w) == [], at
+        if not cut:
+            break
+    assert ended['refused'] > 5 and ended['right'] > 0, ended
+
+
+def test_a_release_moves_only_its_own_savepoints_entries(world):
+    """A set taken out in a savepoint that was rolled back waits for the next drain. A sibling
+    released before then must not move it to the outer savepoint, whose release would drop it.
+
+    SABOTAGE, RUN 2026-12-30: ``_after_commit`` moving every entry,
+    ``assert [('...', 'use... 'page', 'p')] == []``, a stale ALLOW.
+    """
+    w = _ready(world)
+    _write(w, BAN_A)
+    outer = w.session.begin_nested()
+    inner = w.session.begin_nested()
+    w.proc.run_cascade()
+    inner.rollback()
+    w.session.begin_nested().commit()
+    w.proc.run_cascade()
+    outer.commit()
+    _commit_and_judge(w)
+
+
+def _second(world, first):
+    """Another store on ``first``'s session, with the same tuples, derived and not committed."""
     second = world()
     second.session = first.session
     second.widx = type(first.widx)(ReachabilityIndex(first.session, second.store_id),
@@ -421,11 +483,27 @@ def test_two_stores_in_one_session(world):
     second.proc = DeltaProcessor(second.widx, second.rs.compiled)
     _write(second, *A_SEES_P)
     second.proc.run_cascade()
+    return second
+
+
+def test_two_stores_both_cascaded_in_a_rolled_back_savepoint(world):
+    """Both stores get their own changes back.
+
+    SABOTAGE, RUN 2026-12-30: only the first store's entries given back,
+    ``assert [('...', 'use... 'page', 'p')] == []`` for the second store.
+    """
+    first = _ready(world)
+    second = _second(world, first)
     first.session.commit()
-    for w in (first, second):
+    both = (first, second)
+    for w in both:
         _write(w, BAN_A)
-    second.proc.run_cascade()
-    first.proc.run_cascade()
+    sp = first.session.begin_nested()
+    for w in both:
+        w.proc.run_cascade()
+    sp.rollback()
+    for w in both:
+        w.proc.run_cascade()
     first.session.commit()
     assert _wrong(first) == [] and _wrong(second) == []
 

@@ -1,0 +1,12 @@
+after confluence0.2-r0.05 [a page is restricted] delete proto=False alike=False precreate=False flips=941856 cpu=53.88 wall=54.06 us/pair=57.4 stmts=14025 sql_s=4.02 rss_base=1010 extra_mb=21
+after confluence0.2-r0.05 [a page is restricted] insert proto=False alike=False precreate=False flips=941856 cpu=49.99 wall=50.16 us/pair=53.3 stmts=6217 sql_s=3.68 rss_base=919 extra_mb=106
+after jira0.2 [a big group gets a project] delete proto=False alike=False precreate=False flips=15120969 cpu=835.72 wall=837.28 us/pair=55.4 stmts=75769 sql_s=75.39 rss_base=1099 extra_mb=231
+after jira0.2 [a big group gets a project] insert proto=False alike=False precreate=False flips=15120969 cpu=736.04 wall=737.70 us/pair=48.8 stmts=66499 sql_s=67.18 rss_base=991 extra_mb=221
+after jira0.2 [one person joins a small group] delete proto=False alike=False precreate=False flips=11235 cpu=5.01 wall=5.04 us/pair=448.5 stmts=793 sql_s=0.32 rss_base=1062 extra_mb=22
+after jira0.2 [one person joins a small group] insert proto=False alike=False precreate=False flips=11235 cpu=4.81 wall=5.20 us/pair=462.6 stmts=743 sql_s=0.28 rss_base=991 extra_mb=88
+before confluence0.2-r0.05 [a page is restricted] delete proto=False alike=False precreate=False flips=941856 cpu=59.02 wall=59.18 us/pair=62.8 stmts=14216 sql_s=4.03 rss_base=1009 extra_mb=21
+before confluence0.2-r0.05 [a page is restricted] insert proto=False alike=False precreate=False flips=941856 cpu=55.56 wall=55.72 us/pair=59.2 stmts=6408 sql_s=3.83 rss_base=919 extra_mb=105
+before jira0.2 [a big group gets a project] delete proto=False alike=False precreate=False flips=15120969 cpu=890.52 wall=892.21 us/pair=59.0 stmts=78785 sql_s=68.19 rss_base=1086 extra_mb=238
+before jira0.2 [a big group gets a project] insert proto=False alike=False precreate=False flips=15120969 cpu=759.97 wall=761.37 us/pair=50.4 stmts=69527 sql_s=60.73 rss_base=991 extra_mb=220
+before jira0.2 [one person joins a small group] delete proto=False alike=False precreate=False flips=11235 cpu=4.83 wall=4.86 us/pair=432.3 stmts=794 sql_s=0.31 rss_base=1059 extra_mb=25
+before jira0.2 [one person joins a small group] insert proto=False alike=False precreate=False flips=11235 cpu=4.63 wall=5.04 us/pair=448.5 stmts=744 sql_s=0.26 rss_base=990 extra_mb=90
