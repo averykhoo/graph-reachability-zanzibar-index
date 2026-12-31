@@ -261,6 +261,7 @@ Raised by: agent (claude-code/claude-sonnet-5-6), building TK-409.
 - **Seen at engine 8e253bb**, on a scratch copy. `task dep TK-409 --add TK-11` then `task dep TK-11 --add TK-409`
   both succeeded, and `context-engine lint` stayed clean on the cycle. A hand-written `deps: [TK-<99999>]` also
   linted clean; only the `task dep` write refuses a missing record.
+- **Also clean:** a `parent` that names no record, and a label no list declares (a second agent, same day).
 - **Why it matters.** The retired task tool's lint held both on this board (deps resolve, deps and parents
   acyclic). An item in a cycle never becomes ready.
-- **Suggestion.** A lint guard: every `deps` id resolves, and the graph is acyclic.
+- **Suggestion.** A lint guard: every `deps` and `parent` id resolves, and the graph is acyclic.
