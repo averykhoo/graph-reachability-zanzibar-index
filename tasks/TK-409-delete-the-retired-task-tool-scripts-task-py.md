@@ -4,12 +4,14 @@ id: TK-409
 title: Delete the retired task tool scripts/task.py and its tests
 brief: Owner said yes 2026-12-31; keep the unfiled-id check and the HANDOFF.md width cap alive
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-31
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Owner, 2026-12-31, asked whether to delete the retired task tool and its tests: "Are all tasks migrated? Then okay yes since the tool isn't needed anymore".
@@ -25,3 +27,5 @@ To do:
 ## Log
 
 - 2026-12-26a (claude-code/cloud): The unfiled-id check already lives on in scripts/handoff_lint.py::check_task_citations: planted ids in CLAUDE.md, docs/README.md, docs/runbooks/gate.md, a source file and tests/oracle.py (scratch copy, 2026-12-31) all went red there. The engine lint catches none of them (it reads records only); fed back in docs/context-engine-feedback.md.
+- 2026-12-26a (claude-code/cloud): closed: Merged: scripts/task.py, tests/test_tasktool.py and three scripts that only served the tool are deleted. A second agent found no lost guard of anything living; the table is docs/evidence/tk409-task-tool-removal-2026-12-31.md. Open records that still quote scripts/task.py mean context-engine task show.
+  residual risk: RISK-51

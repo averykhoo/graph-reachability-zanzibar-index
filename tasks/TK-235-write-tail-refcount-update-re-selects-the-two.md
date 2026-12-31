@@ -17,7 +17,7 @@ created: 2026-08-15
 taskpy_moved: 2026-09-22b
 taskpy_updated: 2026-09-22b
 moved: 2026-11-20a
-updated: 2026-11-20a
+updated: 2026-12-26a
 ---
 
 `src/zanzibar/graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe_impl`
@@ -68,3 +68,4 @@ round's FOURTH instrument correction. Do not let a session claim the win off the
 
 Full audit: docs/r6-sizing-census-2026-09-22.md
 - 2026-11-20a (claude-code/claude-opus-5-5): rerank 2026-11-20a: LATER -> SOMEDAY. Perf work: docs/architecture/decision-log.md, section The project goal, 'Rejected: perf as the goal'; the goal is an honest, legible assurance surface (user 2026-09-22c). When perf reopens, its first move is TK-34.
+- 2026-12-26a (claude-code/cloud): The function this record points at, ReachabilityIndex._add_direct_edge_unsafe_impl, is gone; its place is core.py::ReachabilityIndex._add_direct_edge_unsafe (2026-12-31). Check the claim against that code before working on it.

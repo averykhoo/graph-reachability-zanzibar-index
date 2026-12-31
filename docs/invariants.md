@@ -356,3 +356,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** changes live in memory only
 - **control:** reduce: check_changes_reported in paranoia mode, tests/test_tk79_subject_gc_strip_arm.py, test_cascade_quiesce_gc.py, test_i14_crossing_middles.py, the oracle comparisons
 - **from:** TK-404, session 2026-12-26a
+
+## RISK-51: A deleted function named by an open task record, or by a living doc outside the engine lint links list, is not noticed
+
+- **affects:** docs and task records
+- **why not eliminated:** engine lint reads only the docs named in context.toml guards links, and the frozen-board check that caught some by accident is gone
+- **control:** reduce: grep the name before deleting a symbol; docs/context-engine-feedback.md asks for wider lint
+- **from:** TK-409, session 2026-12-26a
