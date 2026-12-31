@@ -3,6 +3,11 @@
 FROZEN 2026-12-31. A rehearsal at scale 0.01 on a shared 4-core machine: its times are not results. Records are in
 `/var/tmp/rehearse2-*` (not tracked). Labels: RUN (this rehearsal), READ (code or another doc), REASONED (estimate).
 
+**Correction, 2026-12-31.** The eight damaged `.gz` files named under "Fixed" are repaired: each is now the original
+`gzip -9` bytes of its raw file (that output with every CR LF turned into LF equals the damaged blob, and the
+decompressed CRC and length equal the trailer). Sources: `/var/tmp/m2/*.jsonl`, and for `jira.jsonl.gz` a copy in the
+session scratchpad. `/var/tmp/m2` need not be kept for them.
+
 ## Verdict
 
 GO, from a checkout that nobody edits during the run, detached from the shell, on a machine with no other heavy work,
