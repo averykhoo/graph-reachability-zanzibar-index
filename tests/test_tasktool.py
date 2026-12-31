@@ -462,7 +462,10 @@ _LEGACY = []
 GONE_FILES = ('src/zanzibar/graphindex/bulk_backfill.py',)     # TK-28, 2026-12-25
 # and for a gone function the name of the one that does its work now:
 GONE_NAMES = {b'ReachabilityIndex._add_direct_edge_unsafe_impl': b'ReachabilityIndex._add_direct_edge_unsafe',
-              b'ReachabilityIndex._add_db_edges_unsafe': b'ReachabilityIndex._add_direct_edge_unsafe'}
+              b'ReachabilityIndex._add_db_edges_unsafe': b'ReachabilityIndex._add_direct_edge_unsafe',
+              # TK-404, 2026-12-31: the change log and its two self-checks
+              b'invariants.py::_check_outbox_sanity': b'invariants.py::check_changes_reported',
+              b'invariants.py::verify_outbox_deltas': b'invariants.py::check_changes_reported'}
 
 
 def _legacy_corpus():
