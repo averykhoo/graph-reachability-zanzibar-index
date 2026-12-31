@@ -5,7 +5,7 @@ title: 'Graph index: the change log (outbox) is off by default, the cascade hear
 brief: Only after TK-403, which is checked against the log rows
 pri: LATER
 state: open
-deps: [TK-403]
+deps: []
 source: session 2026-12-26a
 created: 2026-12-29
 moved: 2026-12-26a

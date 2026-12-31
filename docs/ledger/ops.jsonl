@@ -1461,3 +1461,4 @@
 {"at": "2026-12-31T12:39:27+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "comment", "id": "TK-404", "path": "tasks/TK-404-graph-index-the-change-log-outbox-is-off-by.md", "fields": ["updated", "body"], "mechanical": false}
 {"at": "2026-12-31T12:39:39+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "amend", "id": "DEC-9", "path": "docs/decisions/DEC-9-non-goals-documented-hooks-only.md", "fields": [], "mechanical": false}
 {"at": "2026-12-31T12:39:41+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "amend", "id": "DEC-3", "path": "docs/decisions/DEC-3-boolean-relations-in-the-graph-index-the-ivm.md", "fields": [], "mechanical": false}
+{"at": "2026-12-31T12:39:41+00:00", "session": "2026-12-26a", "actor": "claude-code/cloud", "op": "dep", "id": "TK-404", "path": "tasks/TK-404-graph-index-the-change-log-outbox-is-off-by.md", "fields": ["updated", "deps"], "mechanical": false}
