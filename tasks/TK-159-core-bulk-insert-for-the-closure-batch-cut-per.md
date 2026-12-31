@@ -5,7 +5,7 @@ aliases: [TK159]
 title: Core bulk insert for the closure batch (cut per-row time and RAM of an admitted write)
 brief: Replace one ORM Edge per pair in _add_indirect_edges_batch_unsafe with a Core bulk insert, as bulk_build does
 pri: SOMEDAY
-state: open
+state: closed
 size: M
 deps: []
 related: [TK150]
@@ -16,8 +16,10 @@ source_hash:
 created: 2026-10-16
 taskpy_moved: '2026-10-16'
 taskpy_updated: '2026-10-16'
-moved: 2026-11-20a
-updated: 2026-11-20a
+moved: 2026-12-26a
+updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Filed 2026-10-16 from TK150 (proposed text in `docs/closure-fanout-cost-2026-10-14.md` § Correction 2026-10-16 (e) item 2, verbatim below).
@@ -40,3 +42,5 @@ Acceptance: same answers (matrix, conformance), and `fanout_cost_bench` at 10,00
 ## Log
 
 - 2026-11-20a (claude-code/claude-opus-5-5): rerank 2026-11-20a: LATER -> SOMEDAY. Perf work: docs/architecture/decision-log.md, section The project goal, 'Rejected: perf as the goal'; the goal is an honest, legible assurance surface (user 2026-09-22c). When perf reopens, its first move is TK-34.
+- 2026-12-26a (claude-code/cloud): closed: Obsolete: the function it would speed up is gone; pairs are written as compressed sets, not one row each.
+  residual risk: none

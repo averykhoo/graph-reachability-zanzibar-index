@@ -17,6 +17,7 @@ created: 2026-08-21
 taskpy_created: 2026-08-21b
 taskpy_moved: '2026-10-15'
 taskpy_updated: '2026-10-15'
+updated: 2026-12-26a
 ---
 
 The evaluated proposal (*"if we detect a DoS-causing fan-out, do a bulk rebuild instead of adding the thing the usual way"*) was **refuted as stated** — the measurement table at `docs/spec-deviations.md:805-816` separates three costs it conflated. But the same entry records a different idea that survived: **store-level rebuild instead of applying K pending deltas is a sound IVM amortisation with a measured crossover at K\* ≈ 30-40**, described as *a better idea than the per-write version and composable with async*. It was recorded and not adopted.
@@ -60,3 +61,4 @@ P10 re-run (2026-09-27d): this row's premise that removals are exempt from the f
 ### 2026-10-15
 
 Read-first pointer re-pathed by hand (TK123 item 3 rename: zanzibar.connectedstore -> zanzibar.store); no other change.
+- 2026-12-26a (claude-code/cloud): Blocker 4 (the rebuild outbox emits no REMOVED rows) is void: the outbox is gone (DEC-50).
