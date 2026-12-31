@@ -1,5 +1,7 @@
 # TK-404: the change log (outbox) off by default, build plan (ACTIVE-PLAN, 2026-12-30)
 
+FROZEN 2026-12-31 (session 2026-12-26a): below, the doc as it stood
+
 > **Coordinator, 2026-12-30 (PROVISIONAL):** the seven calls decided under "Open calls" are accepted. The one left for
 > the owner takes option A: the owner already ruled out a new check for a reader of a log that is off (DEC-49 and the
 > 2026-12-29 note on the task), so it is documented, not built. Step 2 should first try to put the `change_seq` step

@@ -1,5 +1,7 @@
 # The change log (outbox) format in TK-403: shelved (ACTIVE-PLAN, 2026-12-29)
 
+FROZEN 2026-12-31 (session 2026-12-26a): below, the doc as it stood
+
 A subagent opinion the owner asked for on 2026-12-29; its claims are labelled READ, RUN or REASONED by that agent, and are not checked by anyone else. Outcome: one entry per block is shelved, TK-403 keeps one row per pair.
 
 # Outbox entry per block: opinion (fable, 2026-12-29)

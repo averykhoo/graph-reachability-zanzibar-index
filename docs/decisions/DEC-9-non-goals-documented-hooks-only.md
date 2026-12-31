@@ -33,3 +33,5 @@ the two backends exist to hold. Anyone reopening this starts there, not at the p
 ## Amendments
 
 - **2026-12-26a (claude-code/cloud):** Two of the non-goals here have no subject any more: async outbox workers and automatic outbox pruning. The outbox is removed (DEC-50). A feed of permission changes for outside readers stays a non-goal, now without a hook.
+
+- **2026-12-26a (claude-code/cloud):** Since DEC-50 (2026-12-30) the graph index has no change log (outbox). So "async outbox workers" and "automatic outbox pruning" have no subject any more, and "exposing derived-relation deltas to external consumers" stays a non-goal, now with no hook for it. A copy of the index is read with stored_pairs.
