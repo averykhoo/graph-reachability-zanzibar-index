@@ -4,12 +4,14 @@ id: TK-372
 title: 'Compressed graph index: cut over, the old pair table goes'
 brief: Row G9 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
-deps: [TK-369, TK-370, TK-371, TK-382, TK-356, TK-384, TK-388, TK-390]
+state: closed
+deps: [TK-369, TK-370, TK-371, TK-382, TK-356, TK-388, TK-390]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Cut over: the new form is the only one; the old pair table, its class and its row-only tests go.
@@ -40,3 +42,5 @@ whole gate with the PostgreSQL job, and `fuzz.yml` on the branch. The breaks of 
 - 2026-12-26a (claude-code/cloud): S9 merged (78da911): every new store keeps its pairs as compressed sets; a store holding rows stays rows until rebuild_index. An independent verifier found no wrong answer (random differential, racing first writers, savepoints, stores made by older versions). Accepted (PROVISIONAL): on sets check_invariants misses ONE stray direct edge onto an explicit derived node, written past the facade; audit_fixpoint finds it; pinned in tests/test_tk388_derived_edges_in_sets.py. Next: S10, delete the rows form.
 - 2026-12-26a (claude-code/cloud): S10 LANDED on the work branch (merge of wt/rowsgone, 2026-12-29): the rows form is deleted; compressed sets are the only form. Rows left by an unreleased build are refused at open and by stored_pairs until rebuild_index (raw WildcardIndex is not guarded; PROVISIONAL, stated in the docstring). Independent check on SQLite and PostgreSQL 16: no wrong answer on a supported path; real 0.1.4 databases upgrade with tuples intact. Its findings fixed: the documented SQL for deleting a 0.1.x store, the r6 profiler, dead code, stale names. Filed: TK-405, TK-406. CI must still judge the Lean state gate. NEXT: S11, after TK-403 and TK-404.
 - 2026-12-26a (claude-code/cloud): S11 LANDED: the current graph index answers like the published 0.1.3 and 0.1.4 on SQLite and PostgreSQL, before and after writes through either; dropping the new tables leaves the old release working; no tuple or log row changed or lost; a rebuilt old database equals a fresh one in stored state. A second agent re-ran two of the four cases, planted its own faults, and added background-update stores. One doc gap fixed (an index under its own id needs its own rebuild). Evidence: docs/evidence/s11-released-versions-2026-12-31/README.md. Not covered: the bitmap engine, large stores, both versions running at once.
+- 2026-12-26a (claude-code/cloud): closed: Compressed sets are the only form; answers equal to the published 0.1.3 and 0.1.4 on both databases (docs/evidence/s11-released-versions-2026-12-31/README.md); gate and fuzz green on 80e5114. TK-384 is judged on its own, before the final run.
+  residual risk: RISK-53
