@@ -48,7 +48,7 @@ from .models import IndexEntity, Node, Residue
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
 #: Four times as many may be held that were only read. More of them is faster on a wide
-#: write and takes more memory; why this number: TK-404.
+#: write and takes more memory; why this number: TK-403.
 PAIRS_IN_MEMORY = 200_000
 
 #: ``Overlay.hear`` gives the changes in chunks of at most this many, and of the pair bound.

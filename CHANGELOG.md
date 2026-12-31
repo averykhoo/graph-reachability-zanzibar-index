@@ -70,6 +70,9 @@ The next version, and a breaking one.
 - A write that changes what very many users can see is much faster where a permission is
   inherited down a tree, and takes far less memory: the graph index works through one depth of the
   tree at a time and reads its own changes back a piece at a time.
+- A write now holds at most about 200,000 changed pairs in memory before it sends them in parts, where
+  0.1.4 held 50,000, and still four times that many it has only read. Very wide writes were 8 to 31
+  percent faster on SQLite and took up to 0.3 GB more memory.
 
 ### Fixed
 
@@ -440,7 +443,7 @@ that only a `BitmapStore` wrote has no index yet: `build_index`). A rebuild does
   - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
     `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
     rows; one on the raw `Connection` may not.
-  - A write holds at most about 200,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
+  - A write holds at most about 50,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
   - If a write to the index is cut off half way (a database error, Ctrl-C), a commit on that session raises `InterruptedWrite` until you
     roll back. This now also holds for `WildcardIndex`, `ReachabilityIndex` and `DeltaProcessor` used without a `Store`.
   - The new `UndeclaredRead` (an `InvariantViolation`, exported from `zanzibar`) says that the library missed a row while it worked out a
