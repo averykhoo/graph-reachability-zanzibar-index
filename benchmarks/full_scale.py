@@ -838,6 +838,7 @@ class Stage:
         self.side = SIDES[self.a.backend]
         self.target = base.Target(self.a.db, Path(spec['dir']), spec['dsn'])
         self.target.wal, self.target.schema_name = True, spec['schema']
+        self.target.cache_mb = getattr(self.a, 'sqlite_cache_mb', None)
         self.target.path = Path(spec['path']) if spec['path'] else None
         self.obj, self.prefix = base.SUBJECT[self.a.world]
         self.meter = Meter(self.target, spec['idle'], least=self.a.least)
@@ -3052,6 +3053,15 @@ def fanout_text(cells: list) -> str:
             'its figure here is what the write costs when it is allowed, not what a default installation does.')
 
 
+def cache_text(cells: list) -> str:
+    """Says which page cache the runs had, when it was not SQLite's own."""
+    sizes = [c.get('options', {}).get('sqlite_cache_mb') for c in cells]
+    if all(x is None for x in sizes):
+        return ''
+    said = ', '.join(sorted({"SQLite's own" if x is None else f'{x} MB' for x in sizes}))
+    return f'**The SQLite page cache was set** (`--sqlite-cache-mb`; per cell: {said}): these figures are not those of the default cache.'
+
+
 def refusal_text(r: dict) -> str:
     said = sorted({x.split(':')[0] for x in r['refusals'].values()})
     return f"refused by the engine ({', '.join(said)}): {len(r['refusals'])} of {r['asked']}"
@@ -3310,7 +3320,8 @@ def report_and_verdict(path: Path) -> tuple[str, bool]:
             wrong += own or [f'{cell}: ended with a failed check' for r in recs if r['phase'] == 'done' and r['rc'] == 1]
             skipped += [f"{cell}: {r['what']}: {r['why']}" for r in recs if r['phase'] == 'not_checked']
     cap = fanout_text([recs[0] for recs in runs.values()])
-    checks = [*([cap, ''] if cap else []), '## Checks', '', *([f'- **FAILED** {x}' for x in wrong] or ['- No check of a recorded cell failed, and no compared answer differs.']),
+    cache = cache_text([recs[0] for recs in runs.values()])
+    checks = [*([cap, ''] if cap else []), *([cache, ''] if cache else []), '## Checks', '', *([f'- **FAILED** {x}' for x in wrong] or ['- No check of a recorded cell failed, and no compared answer differs.']),
               *(f'- Not checked: {x}' for x in skipped), '']
     return '\n'.join([LEGEND, '', SAMPLE_LEGEND, '', MEMORY_LEGEND, '', *checks, '## Summary', *lines, *detail]) + '\n', bool(wrong)
 

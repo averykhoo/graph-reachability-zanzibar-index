@@ -7,8 +7,9 @@
 A FINISHED cell (it ended, with this code and these options) is skipped. One that only STARTED is run again, after what its
 run left behind is removed. Nothing starts on a busy machine or without the memory and disk a cell is expected to need. On
 SIGTERM the running cell is stopped and removes its database (``--keep-db``: leaves it); one that does not end within
-``--stop-wait`` is killed, and the runner removes what it left. Each cell is a process of
+``--stop-wait`` is killed, and the runner removes what it left, as it does for a cell that a signal ended (TK-334). Each cell is a process of
 ``benchmarks/full_scale.py``, with the library's cap on the closure fan-out off (``KNOBS``). Exit: 0 all done, 1 a check failed, 2 refused or a cell had no room, 3 a limit, 130 stopped.
+With ``--list``: 0 only when every listed cell is finished and none ended with a failed check, else 1.
 """
 from __future__ import annotations
 
@@ -214,6 +215,7 @@ class Runner:
     def go(self) -> int:
         codes: list = []
         refused: list = []
+        short = False                           # ``--list``: a cell that is not finished, or failed a check
         for n, cell in enumerate(self.cells, 1):
             if self.stopped:
                 break
@@ -222,6 +224,7 @@ class Runner:
             state, why = status(a)
             say = f'[cell {n} of {len(self.cells)}: {cell["name"]}]'
             if self.run.list:
+                short |= state != 'finished' or 'failed check' in why
                 print(f'{say} {state} {why}'.rstrip(), flush=True)
                 continue
             if state == 'finished':
@@ -248,7 +251,7 @@ class Runner:
             t0 = time.monotonic()
             codes.append(self.cell(argv))
             print(f'{say} ended: exit {codes[-1]} after {time.monotonic() - t0:.0f} s', flush=True)
-            if self.killed:                     # it could not clean up after itself
+            if self.killed or codes[-1] < 0:    # it could not clean up after itself
                 for left in remove_left(a, ended_too=True):
                     print(f'{say} removed what it left: {left}', flush=True)
         if self.stopped:
@@ -258,7 +261,7 @@ class Runner:
             print(f'[no room for] {", ".join(refused)}', flush=True)
         if any(c not in (0, 3) for c in codes):
             return 1
-        return 2 if refused else 3 if 3 in codes else 0
+        return 2 if refused else 3 if 3 in codes else int(short)
 
 
 def main(argv: list | None = None) -> int:
