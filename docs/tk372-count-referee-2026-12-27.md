@@ -1,3 +1,5 @@
+FROZEN 2026-12-31 (session 2026-12-26a): TK-372 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, row TK-372.
 
 # The in-memory count referee (step S4 of `tk372-cut-over-plan-2026-12-27.md`)
