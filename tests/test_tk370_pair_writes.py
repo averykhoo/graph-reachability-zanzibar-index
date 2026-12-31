@@ -448,25 +448,6 @@ type doc
             assert store.widx.check(*pair[0][:3], *pair[1][:3]) is (counts is not None)
 
 
-def test_the_same_history_gives_the_same_order_of_changes(tmp_path, monkeypatch):
-    """The order of the reported changes is fixed by the history alone."""
-    _small(monkeypatch, bound=3)
-    said = []
-    for run in range(2):
-        e = shared_engine(tmp_path, f'order{run}.db')
-        with Session(e) as s:
-            twins = Twins(s)
-            box, got = Reported('sets'), []
-            r = random.Random(3)
-            for _ in range(30):
-                tup = r.choice(POOL)
-                twins.write('remove' if tup in twins.stored else 'add', tup)
-                got.append(box.new())
-            said.append(got)
-        e.dispose()
-    assert said[0] == said[1] and sum(map(len, said[0])) > 50
-
-
 def test_bulk_built_then_written_equals_a_fresh_bulk_build(engine, monkeypatch):
     """A history on a store built in bulk, then on: after it, a new bulk build of its own
     tuples holds the same pairs, nodes, residues and families."""

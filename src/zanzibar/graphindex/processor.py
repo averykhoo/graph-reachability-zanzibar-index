@@ -1812,9 +1812,8 @@ class DeltaProcessor:
         # the node and hands it to ``WildcardIndex._maybe_remove_bridges``, whose strip
         # contracts ref-counted closure edges and makes NEW CHANGES -- after this
         # round's frontier snapshot was taken, and on the last budgeted round there is
-        # no further round to take them. They are honest, balanced retractions, and
-        # membership-
-        # NEUTRAL, so the derived key they map back to is already at its fixpoint.
+        # no further round to take them. They are retractions and membership-NEUTRAL, so
+        # the derived key they map back to is already at its fixpoint.
         #
         # The old check tested a SYNTACTIC proxy -- "no change left after the last
         # frontier maps to a derived key" -- for the SEMANTIC property it wants: "no

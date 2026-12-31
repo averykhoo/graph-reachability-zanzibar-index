@@ -304,8 +304,7 @@ WITNESSES = {
 
 
 def replay(w, mark):
-    """The pairs a follower of the reported changes ends up with, by name, stars by their
-    number."""
+    """The pairs the reported changes add up to, by name, stars by their number."""
     stars = {n.id: n.wildcard for n in w.session.execute(select(Node).where(
         Node.store_id == w.store_id, Node.wildcard != '')).scalars()}
     have = set()

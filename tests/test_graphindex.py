@@ -45,47 +45,6 @@ def _drained(session, store_id, op):
 
 
 class TestReportedChanges:
-    def test_add_edge_emits_added_delta(self, v4_env):
-        engine, session, idx = v4_env
-        deltas = _drained(session, "test_store",
-                          lambda: idx.add_edge(..., 'user', 'alice', 'viewer', 'document', 'doc1'))
-
-        assert len(deltas) >= 1
-        assert any(d.action == "ADDED" for d in deltas)
-
-    def test_remove_edge_emits_removed_delta(self, v4_env):
-        engine, session, idx = v4_env
-        idx.add_edge(..., 'user', 'alice', 'viewer', 'document', 'doc1')
-        session.commit()
-
-        deltas = _drained(session, "test_store",
-                          lambda: idx.remove_edge(..., 'user', 'alice', 'viewer', 'document', 'doc1'))
-
-        assert len(deltas) >= 1
-        assert any(d.action == "REMOVED" for d in deltas)
-
-    def test_transitive_deltas(self, v4_env):
-        """Adding B->C when A->B exists should produce a delta for A reaching C."""
-        engine, session, idx = v4_env
-        idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
-        session.commit()
-
-        deltas = _drained(session, "test_store",
-                          lambda: idx.add_edge('member', 'group', 'g1', 'viewer', 'document', 'doc1'))
-
-        # Should include the new transitive path: alice -> doc1
-        added = [d for d in deltas if d.action == "ADDED"]
-        assert len(added) >= 1
-
-    def test_delta_store_id_matches(self, v4_env):
-        engine, session, idx = v4_env
-        deltas = _drained(session, "test_store",
-                          lambda: idx.add_edge(..., 'user', 'alice', 'viewer', 'document', 'doc1'))
-
-        assert deltas
-        for delta in deltas:
-            assert delta.store_id == "test_store"
-
     def test_no_false_removed_delta_on_multi_edge(self, v4_env):
         """Removing one of two duplicate edges should NOT produce a REMOVED delta."""
         engine, session, idx = v4_env

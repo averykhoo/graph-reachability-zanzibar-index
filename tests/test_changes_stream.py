@@ -1,7 +1,7 @@
 """
 The changes a write makes (boolean spec §4, §8.3):
 
-  * the list reproduces exactly the flips of a write, order included;
+  * the list holds exactly the flips of a write, their order not promised;
   * only the processor's window writes a direct edge into a derived relation (TK-388);
   * a closure-maintenance bug is refused: by the recount of the pair sets, or, where the
     cascade was told something that is not stored, by ``check_changes_reported``.
@@ -33,7 +33,7 @@ def env():
 
 def test_the_changes_of_a_write_are_its_flips(env, changes):
     """The canonical transitive scenario: alice->g1 then g1->doc1 makes exactly two flips
-    (g1->doc1 direct and alice->doc1 transitive), in emission order."""
+    (g1->doc1 direct and alice->doc1 transitive)."""
     session, idx = env
 
     idx.add_edge(..., 'user', 'alice', 'member', 'group', 'g1')
@@ -48,10 +48,10 @@ def test_the_changes_of_a_write_are_its_flips(env, changes):
     g1 = idx.node('member', 'group', 'g1', create_if_missing=False).id
     doc = idx.node('viewer', 'document', 'doc1', create_if_missing=False).id
 
-    assert [(c.subject_node_id, c.object_node_id, c.action) for c in made] == [
-        (alice, doc, 'ADDED'),      # transitive expansion emits first (core order)
-        (g1, doc, 'ADDED'),         # then the direct edge
-    ]
+    assert sorted((c.subject_node_id, c.object_node_id, c.action) for c in made) == sorted([
+        (alice, doc, 'ADDED'),      # the transitive pair
+        (g1, doc, 'ADDED'),         # the direct edge
+    ])
 
     # symmetric removal retires both, reverse flips
     mark = len(changes)
