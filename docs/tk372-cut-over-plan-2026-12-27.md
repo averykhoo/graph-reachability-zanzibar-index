@@ -1,3 +1,5 @@
+FROZEN 2026-12-31 (session 2026-12-26a): TK-372, TK-373 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, 2026-12-27, rows TK-372 (G9) and TK-373 (G10). Freeze when both close.
 
 ## What differs, 2026-12-28 (S7, S8 and the fixes from the check of S1 and S6; READ and RUN, branch `wt/tablesv2`)
