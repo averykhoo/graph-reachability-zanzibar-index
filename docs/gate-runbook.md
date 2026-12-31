@@ -245,11 +245,10 @@ Conformance genuinely is independent of `tests/`; `lean` is not.
 `formal/HANDOFF.md` — rewriting the banner, appending a ledger entry — can turn the
 `lean` phase red without a line of code changing. Same surprising direction as the
 `tests/` coupling above: a docs-only edit reddens the Lean phase. Run `python
-scripts/handoff_lint.py` and `python scripts/task.py lint` yourself first (Rhythm step
+scripts/handoff_lint.py` and `context-engine lint` yourself first (Rhythm step
 0, `docs/README.md` §7, under a second each) rather than discovering it after a Lean
 build. Since the 2026-09-06 cutover the `tests-tile` phases key off `t2c`, which
-INCLUDES the markdown collected tests read (`tasks/*.md`, `HANDOFF.md`, and the rest of
-`gate_status.py::CODE_SCOPE_MD_KEEP`), so a tree op after the tiles ran stales them too.
+INCLUDES the markdown collected tests read (`gate_status.py::CODE_SCOPE_MD_KEEP`).
 
 ### 2. Lean + conformance — the split `verify.sh` gate
 `verify.sh` takes a **phase argument** so the whole formal gate (its 5 steps) runs
@@ -496,8 +495,8 @@ time there were seven — the `ZT-P3-5` shape, in the file a session reads to ru
   scripts/handoff_lint.py`. A suite of checks over the two board files, the two ledgers
   and a short list of living doc roots — the tool prints how many on every run
   (`handoff_lint: clean (N checks)`), which is that number's only home: line ceilings,
-  exactly one `NOW` row and no more `NEXT` rows than the cap in `tasks/config.json`
-  `budgets`, zero retired `★` glyphs, the trap budget, a liveness
+  exactly one `NOW` row and no more `NEXT` rows than the cap in `context.toml`
+  `[working.caps]`, zero retired `★` glyphs, the trap budget, a liveness
   declaration in the first ten lines of every `docs/history/` and `formal/history/`
   file, the ledger-headline cap, the bold-caps ratchets,
   root-ledger-not-behind-`PROOF_STATUS`, `rows:`-cited ids resolving to real board
@@ -516,14 +515,8 @@ time there were seven — the `ZT-P3-5` shape, in the file a session reads to ru
   pointer resolves to something actionable, or that a `moved` date is not a lie.
   Full `moved`-vs-ledger cross-validation was attempted and rejected as
   unsatisfiable — see `check_ledger_row_ids`' docstring.
-- **4g TASK TREE LINT** (added 2026-09-07b, `TK57`) — `python scripts/task.py lint`.
-  The tree's own lint checks, cited by NUMBER and therefore appended and never inserted;
-  `lint` prints how many run (`task lint: clean (N checks, M task file(s) parsed)`) and
-  that print is the count's only home. Before this step exactly one of the tool's checks
-  reached the gate. **Consequence, the same one 4e and 4f carry:** a `tasks/`-only edit
-  now needs `lean` re-run in a local gate. Documented here 2026-09-08 — the step landed in
-  `formal/verify.sh` a session earlier and this runbook was not updated, which is why the
-  bullet above it said "three".
+- **4g** is retired (2026-11-03): `context-engine lint` checks the records, in the `records`
+  phase and CI's `engine-lint` job. The step keeps its number.
 - **4h LINT + TYPE CHECK** (`TK182`) — `python scripts/lint_gate.py`: ruff and mypy at the
   versions pinned in `pyproject.toml`'s `lint` extra. Its first line,
   `type-check environment: Python ..., mypy ..., sqlmodel ..., SQLAlchemy ..., pydantic ...`
@@ -688,19 +681,10 @@ intact; rows earned on a tree WITH one are unmatched now, which is the safe dire
 | `t2a:` | everything | `lean` |
 | `t2c:` | everything **minus `*.md` and `benchmarks/`, but KEEPING the markdown tests read (`CODE_SCOPE_MD_KEEP`)** | `conf-tile:I/K`, `tests-tile:I/K`, `pg` |
 
-🛑 **`tasks/` was added back to `t2c` on 2026-09-03c, closing a fail-open that had been
-open since 2026-08-29d.** The `*.md` exclusion was justified in 2026-08-17 by a survey
-concluding "NO collected test reads markdown". That was true then. `tests/test_tasktool.py`
-entered the gate twelve days later, and its `live_copy` helper copies the **live** `tasks/`
-corpus — entirely markdown — and lints it; **four** collected tests use it. So a
-`tasks/*.md` edit could turn the suite RED without moving `t2c`, leaving
-`gate_status.py` reporting COVERED from cached rows. **Demonstrated, not theorised:** this
-session edited `tasks/BANNER.md` past its 14-line cap, `t2c` did not move, and all four
-`tests-` tiles failed on `::test_sabotage_live_blind_parser`. ⚠ **The durable lesson is
-about the VERIFICATION, not the list: a scope exclusion rests on a survey of what exists
-TODAY, and nothing re-runs that survey when a test module lands. Re-do it whenever one
-enters the gate** — `verify.sh` cannot warn you, because the excluded file is invisible to
-it too. Fix + its three-way sabotage: `scripts/gate_status.py::CODE_SCOPE_MD_KEEP`.
+🛑 **A scope exclusion rests on a survey of what tests read TODAY.** It failed open once
+(2026-09-03c: a new test module read markdown the key left out). `scripts/read_scope_guard.py`
+now fails a test that reads an excluded path; the list is
+`scripts/gate_status.py::CODE_SCOPE_MD_KEEP`.
 
 `lean` must keep the full scope because it genuinely reads markdown — step 4d resolves
 `CORRESPONDENCE.md` anchors, 4e scans prose globs (`docs/*.md`, `formal/*.md`,

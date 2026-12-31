@@ -109,7 +109,7 @@ def _write_corpus(root: Path, rows_line: str) -> None:
     )
 
 
-# A task file as `scripts/task.py` writes one: YAML-ish frontmatter between `---`
+# A task file in the pre-engine form: YAML-ish frontmatter between `---`
 # fences, `id:` on its own line. `_tree_ids` reads the first 20 lines only.
 TASK_FILE = "---\nid: %s\ntitle: %s\npri: LATER\nsize: S\ndeps: []\n---\n\nbody\n"
 
@@ -418,10 +418,8 @@ def test_the_tree_floor_fires_when_the_harvester_goes_blind(run_check):
 def test_tree_ids_reads_the_frontmatter_not_the_filename(tree_ids):
     """The id is the address; the filename is cosmetic.
 
-    `scripts/task.py` resolves by glob and then falls back to a full frontmatter
-    scan for exactly this reason, so harvesting names off disk would disagree with
-    the tool the first time anyone renamed a file -- and disagree in the direction
-    that INVENTS ids, which is the direction this check cannot detect.
+    Harvesting names off disk would disagree with the records the first time anyone
+    renamed a file -- and disagree in the direction that INVENTS ids, which is the direction this check cannot detect.
 
     SABOTAGE: harvest `name.split('-')[0]` from the filename instead of opening
     the file. It is the cheaper implementation and it looks right against the live
@@ -441,9 +439,7 @@ def test_tree_ids_skips_top_level_banner_and_readme_only(tree_ids):
 
     Both halves matter. Not skipping them harvests prose files as tasks (spurious
     ids, which weaken the comparison silently); skipping them everywhere drops
-    real closed tasks that happen to be named that way -- and `TASKS_NON_TASK_MD`
-    is duplicated from `scripts/task.py::NON_TASK_MD` rather than imported, so the
-    two lists CAN drift and the scope of the skip has to be pinned here.
+    real closed tasks that happen to be named that way, so the scope of the skip is pinned here.
 
     SABOTAGE: drop the `top and` guard -- `(top and name in TASKS_NON_TASK_MD)`
     -> `name in TASKS_NON_TASK_MD`. Observed (2026-08-29)::

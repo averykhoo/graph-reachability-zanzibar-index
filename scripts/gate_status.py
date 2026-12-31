@@ -38,25 +38,13 @@ the habit this ledger exists to retire. So:
     CORRESPONDENCE.md anchors, 4e scans prose globs (docs/*.md, formal/*.md,
     HANDOFF.md, CLAUDE.md), 4f lints both boards and the session ledger. A
     docs-only edit really can turn `lean` red.
-  * `t2c:` -- CODE inputs: `all` minus `benchmarks/` and minus `*.md` EXCEPT under
-    `tasks/`, which collected tests read (see CODE_SCOPE_MD_KEEP). The pytest tiles
-    use it.
+  * `t2c:` -- CODE inputs: `all` minus `benchmarks/` and minus `*.md` except those in
+    CODE_SCOPE_MD_KEEP. The pytest tiles use it.
 
-  ⚠ AN EXCLUSION IS A FAIL-OPEN: an excluded input can no longer invalidate a
-  cached green. The exclusions were verified, not assumed -- but ONE OF THOSE
-  VERIFICATIONS WENT STALE AND HAD TO BE REPAIRED (2026-09-03c). The claim was "no
-  collected test reads markdown"; it was true in 2026-08-17 and false from
-  2026-08-29d, when `tests/test_tasktool.py` joined the gate and brought
-  `live_copy`, which copies the LIVE `tasks/` markdown corpus and lints it (four
-  collected tests use it). A `tasks/*.md` edit could then redden the suite without
-  moving `t2c`. Hence `CODE_SCOPE_MD_KEEP`. What remains verified: nothing under
-  `tests/` or `formal/conformance/` imports `benchmarks`, and the only other
-  markdown reader is `doc_counts.py`, which runs from step 4e (an `all`-scope
-  phase). Fixtures (*.fga), goldens (*.txt) and corpora (*.json) stay IN scope by
-  construction. See `_in_scope`.
-  ⚠ THE REPAIRED DEFECT IS THE VERIFICATION, NOT THE LIST: a scope exclusion rests
-  on a survey of what exists TODAY, and nothing re-runs that survey when a test
-  module lands. Re-do it whenever one enters the gate.
+  An exclusion is a fail-open: an excluded input can no longer invalidate a cached green.
+  It rests on a survey of what exists today, so re-do it when a test module enters the
+  gate (`scripts/read_scope_guard.py` fails a test that reads an excluded path). See
+  `_in_scope`.
   The scope tag is mixed into the digest AND the prefix, so a code-scoped id
   cannot match an all-scoped row even by coincidence, and the `t1` -> `t2` bump
   makes every pre-existing row structurally incapable of matching.
@@ -162,36 +150,9 @@ TREE_ID_ALGO = "t2"
 # (2026-08-17). Excluding an input a tile really reads would cache a stale green --
 # this repo's house failure mode.
 #
-# 🛑 AND IT WENT STALE, EXACTLY THAT WAY (found and fixed 2026-09-03c). The first
-# bullet below -- "NO collected test reads markdown" -- was true when written and
-# FALSE twelve days later: `tests/test_tasktool.py` entered the gate on 2026-08-29d,
-# and its `live_copy` helper copies the LIVE `tasks/` corpus (entirely markdown) and
-# lints it; four collected tests use it. So a `tasks/*.md` edit could turn the suite
-# RED without moving `t2c`, and `gate_status.py` would go on reporting COVERED from
-# the cached rows. Demonstrated, not theorised: this session edited `tasks/BANNER.md`
-# past its 14-line cap, `t2c` did not move, and all four `tests-` tiles failed on
-# `::test_sabotage_live_blind_parser`. Fixed by keeping `tasks/` IN the code scope
-# (`CODE_SCOPE_MD_KEEP`, below).
-#
-# ⚠ The durable lesson is about the VERIFICATION, not the list: a scope exclusion is
-# justified by a survey of what exists TODAY, and nothing re-runs that survey when a
-# new test module lands. Re-do it whenever a test module is added to the gate --
-# `verify.sh` cannot tell you, because the excluded file is invisible to it too.
-#
-# What was checked in 2026-08-17 (first bullet now superseded as above):
-#   * NO collected test reads markdown. Every `.md` in tests/ and
-#     formal/conformance/test_*.py is a docstring mention. The only real reader is
-#     formal/conformance/doc_counts.py, which runs from `verify.sh` step 4e (an
-#     `all`-scope phase), and no collected test imports it.
-#   * NO `.md` file exists under tests/ or formal/conformance/ at all, so no
-#     golden, fixture or corpus can be markdown. Goldens are .txt; conformance
-#     carries one .json. (Still true -- the markdown the suite reads lives in
-#     `tasks/`, outside both directories, which is why the survey missed it.)
-#   * NOTHING under tests/ or formal/conformance/ imports `benchmarks`; the
-#     dependency runs the other way (benchmarks imports tests.wildcard_helpers).
-# Re-verify all three before widening this list. Fixtures (*.fga), goldens (*.txt),
-# snapshots and every .py stay IN scope by construction -- only two extensions are
-# named, and the default for an unrecognised phase is `all`.
+# It went stale once (2026-09-03c): a new test module read markdown the key left out. The
+# read-scope guard now refuses that. Fixtures (*.fga), goldens (*.txt), snapshots and every
+# .py stay in scope, and an unrecognised phase is `all`.
 SCOPE_ALL = "all"
 SCOPE_CODE = "code"
 # TK-319 (2026-12-11, plan docs/tk328-records-vs-gate-2026-12-11.md option C): `lean` keeps
@@ -232,14 +193,9 @@ def phase_scope(phase: str) -> str:
     return SCOPE_ALL
 
 
-# `tasks/` is markdown that collected tests genuinely READ, so it is NOT excludable.
-# See the fail-open note above: `tests/test_tasktool.py::live_copy` copies the LIVE
-# `tasks/` corpus (four tests use it) and lints it, so a `tasks/*.md` edit can turn the
-# suite red without moving a `*.md`-excluding tree id.  Demonstrated 2026-09-03c.
-# `HANDOFF.md` joined the list at the 2026-09-06 cutover for the same reason: its
-# `## Banner` section is what `task.py board` prints and lint check 12 reads, and
-# `live_copy` copies it beside the corpus. Prefix match, so `formal/HANDOFF.md`
-# (which no collected test reads) stays excluded.
+# The markdown that collected tests READ, so it is NOT excludable. Prefix match.
+# `tasks/` and `HANDOFF.md` are not listed (TK-319): the tests that read them are in
+# RECORDS_READERS, and `scripts/read_scope_guard.py` fails any other test that does.
 #
 # SURVEY RE-DONE 2026-10-07d (fix-hk review), as the note above demands; it had not been
 # since 2026-09-06 and three test modules had joined the gate reading live markdown:
@@ -266,14 +222,6 @@ def phase_scope(phase: str) -> str:
 # lenient" claim, so a README-only edit can redden a tests tile. Found by
 # tests/test_gate_status.py's literal survey, red on arrival as designed:
 # "tests/test_tk185_docs.py reads README.md, which t2c does not cover".
-#
-# `tasks/` and `HANDOFF.md` LEFT the list on 2026-12-11 (TK-319). The reason they joined is
-# gone: since f337a6b (CE-167) `tests/test_tasktool.py::live_copy` builds its tree from git
-# objects at `LEGACY_CORPUS_REV` (`_legacy_corpus`: ls-tree + cat-file), never the working
-# tree (READ first-hand 2026-12-11). The tests that still read them live are named in
-# RECORDS_READERS and run by the `records` phase, which is keyed on ALL; the read-scope guard
-# (`scripts/read_scope_guard.py`, wired from the root conftest.py) fails any OTHER test that
-# opens or lists a path this scope leaves out, so the census can no longer go stale silently.
 CODE_SCOPE_MD_KEEP = (b"PYPI_README.md", b"CHANGELOG.md",
                       b"formal/CORRESPONDENCE.md", b"userdocs/", b"README.md")
 
@@ -287,8 +235,8 @@ CODE_SCOPE_MD_KEEP = (b"PYPI_README.md", b"CHANGELOG.md",
 RECORDS_READERS = (
     # check_task_citations' walk over every .md (docs/, docs/ledger/, HANDOFF, CLAUDE) + tasks/ ids
     "tests/test_handoff_lint_citations.py::test_the_live_tree_is_clean",
-    # its own copy of the same walk (\bTK\d+\b tokens vs the legacy ids) + tasks/config.json
-    "tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example",
+    # context.toml's tier caps vs handoff_lint.py's NEXT_MAX
+    "tests/test_handoff_lint_b_prime.py::test_next_cap_matches_the_shipped_tree_budget",
     # CLAUDE.md's engine ref vs gate.yml's (TK-329: CLAUDE.md is outside t2c)
     "tests/test_tk301_engine_ref_pin.py",
 )

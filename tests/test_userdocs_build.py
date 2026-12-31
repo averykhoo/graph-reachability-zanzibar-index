@@ -35,7 +35,7 @@ included CHANGELOG.md verbatim, reported exactly that page:
     'tests/test_tk122_release_metadata.py']
 
     and planting "Planted TK<999>." (the planted id is that text without the angle brackets; spelled this way here
-    because tests/test_tasktool.py refuses an unfiled task id outside tasks/) in
+    because scripts/handoff_lint.py refuses an unfiled task id outside tasks/) in
     reference/changelog.md (reverted after):
          FAILED tests/test_userdocs_build.py::test_userdocs_build_strictly
          E  AssertionError: user pages carry internal references:

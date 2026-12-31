@@ -1548,7 +1548,7 @@ spec's `directLeaf` agree **row for row**.
 
 They are WITNESS pins, not the theorem. An arm instantiated at a concrete witness is
 defeq-blind to a mutation that preserves the witness's value (`TK68`, 2026-09-13e), so the
-general statement is still owed; `task.py show P4` carries its shape and residual cost.
+general statement is still owed; `context-engine task show P4` carries its shape and residual cost.
 
 **Non-vacuity and the two discriminating controls are in the statements, not in prose.**
 `bothTrue` counts rows where BOTH sides answered `true` — a tally of `⟨n, n, 0⟩` would be

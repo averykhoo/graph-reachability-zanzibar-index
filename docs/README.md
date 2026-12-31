@@ -11,8 +11,8 @@ which was executed in full and frozen the same day. Where that plan and this fil
 this file wins: it is the living contract, that is the plan which produced it.
 
 **2026-11-03 (context-engine CE-167): the record engine took over the board, the session ledger
-and the end-of-session write-back.** Where this file describes `scripts/task.py`, the
-`tasks/closed/` tree, entries in `docs/history/session-log.md` or the §7 Rhythm, the engine's
+and the end-of-session write-back.** The old task tool is deleted (TK-409). Where this file
+describes the `tasks/closed/` tree, entries in `docs/history/session-log.md` or the §7 Rhythm, the engine's
 procedures win (`docs/runbooks/procedures.md`: session start, clean close). The rest (liveness,
 banners, signals, stable keys, where things live) stands.
 
@@ -25,9 +25,9 @@ rot independently, and the reader cannot tell which one is live.
 
 | content type | home |
 |---|---|
-| priority/status of open items | the task tree, [`../tasks/`](../tasks/README.md), only — one file per task, read as a QUERY (`python scripts/task.py board`, then `show <id>`; contract in [`tasktool-spec.md`](tasktool-spec.md)). **Sole authority since the 2026-09-06 cutover** (Phase B′ of [`tree-sole-authority-spec-2026-08-29.md`](tree-sole-authority-spec-2026-08-29.md)); `HANDOFF.md` carries no row table and no item blocks, and `handoff_lint.py::check_ledger_row_ids` resolves every id the ledger cites against the tree |
-| what the NEXT session must not miss | the `## Banner` section of [`HANDOFF.md`](../HANDOFF.md) — the one-hop note, ≤60 lines, rewritten every session (§7 step 2; `task.py lint` check 12 requires the banner, `board` prints it verbatim and refuses without it). `tasks/BANNER.md` is a tombstone: check 12 fails if it reappears |
-| the one constraint a board reader must not miss, per item | the task file's `brief` field — one line, capped, and NOT a summary ([`tasktool-spec.md`](tasktool-spec.md) §3.1) |
+| priority/status of open items | the engine's board, one record per item in [`../tasks/`](../tasks/), only, read as a QUERY (`context-engine task list`, then `task show <id>`). `HANDOFF.md` carries no row table and no item blocks, and `handoff_lint.py::check_ledger_row_ids` resolves every id the ledger cites against the records |
+| what the NEXT session must not miss | the `## Banner` section of [`HANDOFF.md`](../HANDOFF.md), the one-hop note, ≤60 lines, rewritten every session (§7 step 2) |
+| the one constraint a board reader must not miss, per item | the task record's `brief` field: one line, capped, and NOT a summary |
 | session narrative | [`docs/history/session-log.md`](history/session-log.md) (root) / [`formal/history/PROOF_STATUS.md`](../formal/history/PROOF_STATUS.md) (formal detail) |
 | formal execution state ("what is proved, what is the next lemma") | [`formal/HANDOFF.md`](../formal/HANDOFF.md) — no priorities there |
 | method lessons | [`sabotage-procedure.md`](sabotage-procedure.md) (checks **and measurements**) / [`subagent-fanout-runbook.md`](subagent-fanout-runbook.md) (fan-outs) |
@@ -196,18 +196,17 @@ ranking argument happens once at write time instead of being re-derived every se
 requirement to gather, a priority call — as opposed to an engineering decision the model
 should simply take (`CLAUDE.md` § "Who decides"). It sits at `LATER` by default; promoting
 one to `NEXT` means **the session must raise it with the user, in chat, at least once that
-session**. `NEXT`'s cap (`tasks/config.json` `budgets`) therefore bounds the standing nags, and an `ASK-*`
+session**. `NEXT`'s cap (`context.toml` `[working.caps]`) therefore bounds the standing nags, and an `ASK-*`
 competes for those slots on the same terms as any other row. The nag is enforced, not
 remembered: while an ask sits at `NEXT` (or `NOW`, which never silences it), the ledger
-entry names it on an `asked:` line (§7 step 1). Filing rules and the `asks` view:
-[`../tasks/README.md`](../tasks/README.md) § "The `ASK-*` series".
+entry names it on an `asked:` line (§7 step 1). Filing rules: `context-engine ask`.
 
 **Emoji are category badges, never degree:**
 
 | badge | meaning | budget |
 |---|---|---|
 | 🟢 / 🔴 | gate state — banner only | 1 |
-| ⚠ | a trap: acting without reading this line produces WRONG work | at most `handoff_lint.py::WARN_BUDGET` in `HANDOFF.md`, counting BOTH spellings — the glyph and `(!)`, which is what `board` folds it to; a badge inside code (a backticked span, a fence) is free (`TK86`) |
+| ⚠ | a trap: acting without reading this line produces WRONG work | at most `handoff_lint.py::WARN_BUDGET` in `HANDOFF.md`, counting BOTH spellings — the glyph and `(!)`, its ASCII spelling; a badge inside code (a backticked span, a fence) is free (`TK86`) |
 | 🧭 | points at an open `ASK-*` row — the ROW carries the question, the line carries the id | at most 5 (one per `NEXT` ASK) |
 
 ⚠ **The compass badge DRIFTED, and the cause is this section's own heading.** It read
@@ -224,12 +223,10 @@ now a POINTER to an `ASK-*` id, bounded by `NEXT`'s cap, with the question on th
 [`formal/HANDOFF.md`](../formal/HANDOFF.md)) and are removed from other living docs as
 they get touched. Frozen archives keep theirs as provenance; the append-only ledgers keep
 old entries untouched, but **new ledger entries do not use `★`**. Bold ALL-CAPS survives
-only inside a ⚠ line. The banner in `HANDOFF.md` is printed by `task.py board` through
-`task.py::ASCII_FOLD`, so it may use only glyphs that table maps — `task.py lint` check 12
-refuses any other (`′`, `✅`, `📌`, `🔍` are the ones that have been pasted into it).
+only inside a ⚠ line.
 
 **⚠ overflow is a defined move, not an invention.** At budget, the trap demotes to the
-owning task file's `## Traps` section (`python scripts/task.py show <id> --section traps`)
+owning task file's `## Traps` section (`context-engine task show <id>`)
 and the banner keeps at most a pointer. If that feels wrong, the trap was load-bearing
 enough to belong in `CLAUDE.md` — which is auto-loaded every session, so the reader cannot
 miss it. It is also byte-capped (`handoff_lint.py::MAX_BYTES`), so a promotion lands as the
@@ -241,8 +238,8 @@ Ids and keys are cited from append-only ledgers, frozen archives, code comments 
 docstrings. They must survive a rewrite of the file they came from.
 
 * **Tasks → id** (`P3`, `B1`, `ZT-P3-5`, `R6`, `HS-1`). **Ids are carried forward
-  forever and never reused**, including after the task closes (`tasks/closed/` keeps the
-  file; `tasks/retired-ids.txt` holds spent ids that never had one).
+  forever and never reused**, including after the task closes (the record stays in `tasks/`
+  with `state: closed`; `tasks/retired-ids.txt` holds spent ids that never had one).
 * **Ledger entries → date key** (`2026-08-16b`), never a position in the file.
 * **Code → `file::symbol`** (`Cascade.lean::GraphState.writeLoggedOne`), never a line
   number. `verify.sh lean` resolves every `file::symbol` anchor in
@@ -307,42 +304,29 @@ short, list every skipped step-4/5/6 action *verbatim* under `## Still owed` in
 `HANDOFF.md` and the next session executes it before its own work. A skip that leaves no
 trace is how the last accretion started.
 
-0. **Run `python scripts/task.py lint` and `python scripts/handoff_lint.py`** before
-   committing anything. Both must be clean; `verify.sh lean` runs the second one too.
-1. **Append one entry to [`history/session-log.md`](history/session-log.md)** — every
-   session, no exceptions. Ledger first, so the banner has a key to cite. The entry
-   carries two literal lines, and `handoff_lint.py::check_session_receipt` reddens
-   `lean` when the newest entry lacks either: the output of `python scripts/task.py
-   lint`, and `read: board only`, `read: board + note` or `read: show <id>[, <id>]` — an
-   honest report of where the session ENTERED: the board query alone, the board plus the
-   note, or a named row's `task.py show` because the user assigned the work (`TK98`; each
-   id must be one the tree knows). There is no free-text or continuation token: a
-   continuation entered by one of these three, and writes that one.
-   **A third line is conditional** (`TK96`, 2026-09-27): while any open `ASK-*` row sits
-   at `NEXT` or `NOW`, `asked: ASK-<n>[, ASK-<m>]` naming every one of them — the receipt
-   that the session raised each with the user in chat. `asked: none` is red while an ask
-   is at `NEXT`/`NOW`; the way to stop the nag is to demote the row (§4). Grammar and the
-   checks that apply even when the line is optional: [`../tasks/README.md`](../tasks/README.md)
-   § "The `ASK-*` series".
-2. **Rewrite the `## Banner` of [`HANDOFF.md`](../HANDOFF.md)** — the single copy: gate
-   state as observed, the entry key just created on its FIRST line, the headline, what
-   the next session must not repeat. At most `task.py::BANNER_MAX_LINES` lines of at most
-   `task.py::BANNER_MAX_WIDTH` characters, only glyphs `ASCII_FOLD` maps (§4); check 12
-   enforces each of these. Rewrite old lines, never append a layer to one (§6). Then rewrite
+0. **Run `context-engine lint` and `python scripts/handoff_lint.py`** before committing
+   anything. Both must be clean.
+1. **The session ledger entry** is written by `context-engine session close`
+   (`docs/runbooks/procedures.md` § Clean close). While any open `ASK-*` row sits at `NEXT`
+   or `NOW`, the entry names each on an `asked:` line (`TK96`; `context-engine ask raised`),
+   the receipt that the session raised it with the user in chat. The way to stop the nag is
+   to demote the row (§4). `handoff_lint.py::check_session_receipt` still reads the two
+   older receipt lines from the frozen [`history/session-log.md`](history/session-log.md).
+2. **Rewrite the `## Banner` of [`HANDOFF.md`](../HANDOFF.md)** (`context-engine banner
+   set`), the single copy: gate state as observed, the headline, what the next session must
+   not repeat. At most `handoff_lint.py::BANNER_MAX_LINES` lines of at most
+   `::BANNER_MAX_WIDTH` characters (`::check_banner_size`), and the engine's narrower route
+   caps in `context.toml`. Rewrite old lines, never append a layer to one (§6). Then rewrite
    the rest of the note: `## Still owed` (verbatim skipped actions, or "Nothing") and the
    next-session pointer. Every Still-owed bullet carries the writing session's key, and
    `handoff_lint.py::check_still_owed_fresh` (`TK97`) reddens one whose OLDEST key is
-   older than the previous ledger entry: it survived a handoff, so it is backlog — do it
+   older than the previous ledger entry: it survived a handoff, so it is backlog, do it
    or file it as a row. Re-stamping does not reset its age. The whole file stays under
    `handoff_lint.py::MAX_LINES` and `MAX_BYTES`.
-3. **Edit the tree, by op, in the same session.** `promote <id> <PRI>` for every re-rank;
-   `touch <id>` for every task you progressed and did not otherwise write (never edit
-   `moved` by hand — it is what `board` reads to warn about neglect); `close <id> -m`
-   for every finished task (the tool sweeps the id out of every `deps` cell); `set <id>
-   brief` when the one-line constraint changed; and rewrite the summary / `## Traps` /
-   `## Read first` of every `NOW`/`NEXT` task you touched. `comment <id> -m` records a
-   review that changed nothing (`--mechanical` for a tool acting on a session's behalf:
-   `updated` moves, `moved` holds). Pass `--session <key>` with the ledger key.
+3. **Update the board, by engine op, in the same session** (the contract's § Rules):
+   `task promote` for every re-rank, `task touch`, `task close`, `task set`, `task comment`,
+   and rewrite the summary / `## Traps` / `## Read first` of every `NOW`/`NEXT` item you
+   touched.
 3b. **Do not restate gate counts in prose.** They live in `formal/FINAL_REVIEW.md`'s
    generated block and are machine-checked by `verify.sh` step 4e; regenerate with
    `python -m formal.conformance.doc_counts --generate`. The old board went stale three
@@ -354,22 +338,21 @@ trace is how the last accretion started.
    repo-wide. The banner carries a pointer at most.
 
 ⚠ Editing any `*.md` changes the `t2a` tree id and stales the `lean` verdict, and
-`t2c` includes the markdown collected tests read -- `tasks/*.md`, `HANDOFF.md` and the
-rest of `gate_status.py::CODE_SCOPE_MD_KEEP` (the list lives there only) -- so a tree or
-note edit stales the pytest tiles too. Write the records FIRST, then run the
+`t2c` includes the markdown collected tests read (`gate_status.py::CODE_SCOPE_MD_KEEP`,
+where the list lives), so an edit to one of those stales the pytest tiles too. Write the records FIRST, then run the
 gate, then commit. Before starting anything: `bash formal/verify.sh lean` should be green
 in ~60 s warm; if it is not, fix that first — it is the fastest signal in the repo.
 
 ## 8. Where things live
 
 Moved here from `HANDOFF.md` at the 2026-09-06 cutover. `CLAUDE.md` is auto-loaded;
-`HANDOFF.md` is the one file read by hand at session start, after `task.py board`.
+`HANDOFF.md` is the one file read by hand at session start, after `context-engine task list`.
 
 | doc | what it is | when to read |
 |---|---|---|
 | [`CLAUDE.md`](../CLAUDE.md) | durable rules: env, the gate, layout, testing conventions, invariants, the standing footguns (listed there, not counted here). Byte-capped (`handoff_lint.py::MAX_BYTES`): each rule carries one line of why and a pointer; its case history goes to `history/session-log.md`, its detail to the doc that owns it | every session (auto-loaded) |
-| [`HANDOFF.md`](../HANDOFF.md) | the one-hop note: the banner, `## Still owed`, the next-session pointer — nothing a query can derive | every session, after `python scripts/task.py board` |
-| [`../tasks/README.md`](../tasks/README.md) · [`tasktool-spec.md`](tasktool-spec.md) | the task tree: layout, reading protocol, the rules `lint` cannot enforce / the tool's full contract and op semantics | before your first write op; when an op refuses |
+| [`HANDOFF.md`](../HANDOFF.md) | the one-hop note: the banner, `## Still owed`, the next-session pointer — nothing a query can derive | every session, after `context-engine orient` |
+| [`../tasks/`](../tasks/) · [`runbooks/procedures.md`](runbooks/procedures.md) | the board's records; every procedure and its engine command | before your first write op; when an op refuses |
 | this file | doc-system conventions: liveness, banners, ledger format, citation keys, signals, the Rhythm | before restructuring any doc; at write-back |
 | [`history/session-log.md`](history/session-log.md) | the root session ledger, newest first | top entry at session start; write one every session |
 | [`gate-runbook.md`](gate-runbook.md) | cap-safe phased `verify.sh`, the Postgres leg, fuzz, every floor and budget | before running the gate |
@@ -385,4 +368,4 @@ Moved here from `HANDOFF.md` at the 2026-09-06 cutover. `CLAUDE.md` is auto-load
 | [`../formal/CORRESPONDENCE.md`](../formal/CORRESPONDENCE.md) | the model↔Python map; §7/§8 record algorithm drift | when changing a modeled algorithm |
 | [`../formal/FINAL_REVIEW.md`](../formal/FINAL_REVIEW.md) | the governing claim doc — and **the only home for live counts** (generated block) | whenever you need a figure |
 | [`../benchmarks/results/PERF_ANALYSIS.md`](../benchmarks/results/PERF_ANALYSIS.md) | measured perf numbers per landed item | assessing a perf candidate |
-| [`history/`](history/) · [`../formal/history/`](../formal/history/) | retired records and the append-only ledgers. [`history/handoff-status-2026-07.md`](history/handoff-status-2026-07.md) holds the reconciled **`ZT-*` disposition ledger**; [`history/tasktool-proof-2026-08.md`](history/tasktool-proof-2026-08.md) the tool's sabotage record | for method and provenance — **never for state** |
+| [`history/`](history/) · [`../formal/history/`](../formal/history/) | retired records and the append-only ledgers. [`history/handoff-status-2026-07.md`](history/handoff-status-2026-07.md) holds the reconciled **`ZT-*` disposition ledger**; [`history/tasktool-proof-2026-08.md`](history/tasktool-proof-2026-08.md) the old task tool's sabotage record | for method and provenance — **never for state** |

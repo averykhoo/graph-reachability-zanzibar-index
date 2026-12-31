@@ -22,8 +22,7 @@ Two surfaces are scanned, both from the AST of every module under ``src/zanzibar
 The allowlist is explicit and keyed by ``(file, qualname)``; each entry says why.
 
 Sabotage (2026-10-15): appending a sentence naming an invented task id, with the hyphen dropped (DESCRIBED, not spelled, because
-``scripts/handoff_lint.py::check_task_citations`` and
-``tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`` refuse an
+``scripts/handoff_lint.py::check_task_citations`` refuses an
 unresolvable ticket-shaped token anywhere outside ``tasks/``) to the ``ClosureFanoutExceeded`` message
 in ``graphindex/core.py::ReachabilityIndex._add_direct_edge_unsafe`` turned
 ``test_runtime_strings_carry_no_internal_refs`` red (``graphindex/core.py ...

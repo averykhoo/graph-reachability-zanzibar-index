@@ -175,10 +175,10 @@ MAX_LINES = {
 
 # BYTE ceilings (TK130, 2026-10-07d). A line cap alone is evadable by line LENGTH: on
 # 2026-10-07 HANDOFF.md sat inside its 60 lines and its banner inside its 14
-# (scripts/task.py::BANNER_MAX_LINES) while single banner lines ran to ~3.7k chars and the
+# (BANNER_MAX_LINES below) while single banner lines ran to ~3.7k chars and the
 # file had grown from 3285 B at the cutover commit (8a9e642, 2026-09-07) to 18803 B, by
 # accreting dated banner layers that docs/README.md section 6 bans. The per-line half of
-# the fix is scripts/task.py::BANNER_MAX_WIDTH (lint check 12); this is the whole-file half.
+# the fix is BANNER_MAX_WIDTH below (check_banner_size); this is the whole-file half.
 # Measured as UTF-8 bytes of the text with LF line endings (``_read`` reads universal
 # newlines), so a Windows CRLF checkout and Linux CI measure the same number.
 #   HANDOFF.md  5000. The pruned file measured 3371 B on 2026-10-07d (TK130). The headroom
@@ -247,6 +247,12 @@ BYTE_CAP_REMEDY = {
                           'a pointer.'),
 }
 
+# The `## Banner` section of the root note: non-blank lines, and characters per line after the
+# blockquote marker (TK130; moved here from the retired task tool by TK-409). The engine's
+# route cap on line width exempts tables and it caps no banner length, so both live here.
+BANNER_MAX_LINES = 14
+BANNER_MAX_WIDTH = 600
+
 BOARD_FILES = ('HANDOFF.md', 'formal/HANDOFF.md')
 ROOT_BOARD = 'HANDOFF.md'
 
@@ -255,17 +261,13 @@ ROOT_BOARD = 'HANDOFF.md'
 # for inline because two checks read it, and because its ABSENCE is a legitimate state
 # this script must keep working in -- a temp root in a test (see ``_tree_ids``).
 TASKS_DIR = 'tasks'
-# Non-task markdown inside tasks/. Duplicated from ``scripts/task.py::NON_TASK_MD`` rather
-# than imported: this script imports nothing from the tool it is meant to cross-check, for
-# the same reason ``tests/oracle.py`` imports nothing from the backends -- one bug must not
-# be able to corrupt both sides. Duplication of a two-element tuple is the cheap half of
-# that trade, and the disagreement it could cause is a spurious extra id, not a missed one.
+# Non-task markdown inside tasks/.
 TASKS_NON_TASK_MD = ('BANNER.md', 'README.md')
 
 NEXT_MAX = 5          # redesign section 4: NEXT is capped so the ranking argument happens
                       # once, at write time, instead of every session re-deriving it.
                       # Raised 3 -> 5 on 2026-10-04g (user instruction: NEXT kept running
-                      # dry). Must equal tasks/config.json budgets.NEXT; pinned by
+                      # dry). Must equal context.toml [working.caps] NEXT; pinned by
                       # tests/test_handoff_lint_b_prime.py::test_next_cap_matches_the_shipped_tree_budget.
 WARN_BUDGET = 10      # redesign section 4: traps rank only while they are scarce.
 HEADLINE_MAX = 120    # a ledger headline is copied verbatim into the board banner.
@@ -463,11 +465,8 @@ def _tree_ids():
     perfectly good one; an empty set means the tree is there and the harvester read
     nothing out of it, which is the blind-parser failure and gets a non-vacuity floor.
 
-    Ids come from the FRONTMATTER, not the filename. ``scripts/task.py`` is emphatic that
-    the id is the address and the filename is cosmetic -- it resolves by glob and then
-    falls back to a full frontmatter scan for exactly this reason -- so harvesting names
-    off disk would disagree with the tool the first time anyone renamed a file, and
-    disagree in the direction that invents ids.
+    Ids come from the FRONTMATTER, not the filename: the id is the address and the filename
+    is cosmetic, so harvesting names off disk would invent ids after a rename.
     """
     root = os.path.join(REPO, TASKS_DIR)
     if not os.path.isdir(root):
@@ -562,6 +561,46 @@ def check_ceilings(fail):
                     n + MAX_BYTES_SLACK[rel]))
 
 
+def _banner_sections(lines):
+    """The non-blank lines of each `## Banner...` section, blockquote marker stripped.
+    A `## ` line inside a code fence does not end the section."""
+    out, cur, fence = [], None, None
+    for line in lines:
+        mark = _PLAN_FENCE.match(line)
+        if mark:
+            if fence is None:
+                fence = mark.group(1)
+            elif mark.group(1).startswith(fence):
+                fence = None
+        elif fence is None and line.startswith('## '):
+            cur = [] if line.startswith('## Banner') else None
+            if cur is not None:
+                out.append(cur)
+            continue
+        if cur is not None and line.strip():
+            cur.append(re.sub(r'^> ?', '', line.rstrip()))
+    return out
+
+
+def check_banner_size(fail):
+    """The root note's banner holds at most BANNER_MAX_LINES lines of at most
+    BANNER_MAX_WIDTH characters. A missing or doubled banner is the engine lint's."""
+    lines = _read(ROOT_BOARD)
+    if lines is None:
+        return  # check_ceilings reports a missing note
+    for banner in _banner_sections(lines):
+        if len(banner) > BANNER_MAX_LINES:
+            fail('%s: the banner is %d lines, cap %d. It is a handoff, not a log: the '
+                 'argument goes in the task file.' % (ROOT_BOARD, len(banner),
+                                                      BANNER_MAX_LINES))
+        wide = ', '.join('banner line %d is %d' % (n, len(ln))
+                         for n, ln in enumerate(banner, 1) if len(ln) > BANNER_MAX_WIDTH)
+        if wide:
+            fail('%s: banner line(s) wider than %d characters (BANNER_MAX_WIDTH): %s. '
+                 'Rewrite the line, do not append to it (docs/README.md section 6).'
+                 % (ROOT_BOARD, BANNER_MAX_WIDTH, wide))
+
+
 def _tree_open_pris():
     """``(pri, filename)`` for every OPEN task file, or None if there is no tree.
 
@@ -594,10 +633,7 @@ def check_priority_capacities(fail):
     ``HANDOFF.md`` is a one-hop stub with no row table, and this check's only branch for
     "no rows" was a violation -- so the cutover commit would have had to delete the
     check, and a capacity nobody checks is no capacity (``docs/README.md`` section 4).
-    The fallback is NOT a second opinion while the board has rows: pre-cutover the
-    board is the ranked view and ``scripts/task.py lint`` check 5 already budgets the
-    tree, so running both here would double-report every disagreement. It is the
-    check's home AFTER the table is gone.
+    The fallback is NOT a second opinion while the board has rows.
     """
     lines = _read(ROOT_BOARD)
     if lines is None:
@@ -624,13 +660,7 @@ def check_priority_capacities(fail):
         # ONE message true of BOTH sides of the "!=", because this is one check. The old
         # text was the `> 1` branch's ("two of them is no ranking at all") printed
         # verbatim on a count of ZERO -- a FAIL describing a situation the corpus was not
-        # in, read by a session at the moment it is already confused. Fixed in the sibling
-        # checker 2026-08-21 (`task.py::check_pri_budget`, pinned by
-        # `tests/test_tasktool.py::test_regression_zero_now_message_is_true_of_zero`) and
-        # ported here 2026-09-07b -- the two checkers had disagreed about the same
-        # invariant for 17 days, which is worse than either being wrong alone: whichever
-        # you meet first teaches you the rule. The zero case became reachable here when
-        # this check gained its tree fallback at the 2026-09-06 cutover.
+        # in, read by a session at the moment it is already confused (TK64).
         fail('%s: found %d NOW %s, must be exactly 1. NOW is the one row an '
              'unassigned session picks up: with none it has no answer, with more '
              'than one it has no ranking.'
@@ -653,12 +683,8 @@ def check_no_stars(fail):
                  % (rel, len(hits), hits[:8]))
 
 
-# The badge's two spellings (`TK86`, decided 2026-10-13). `task.py board` prints the note
-# through `task.py::ASCII_FOLD`, which folds U+26A0 to `(!)`, so at the read surface the two
-# ARE the same badge and a reader cannot tell which one the author typed. Counting only the
-# glyph made the budget satisfiable by changing a character (observed 2026-09-19d: a line
-# with the glyph went RED at 11, the same line with `(!)` was green). Copied, not imported,
-# for the TASKS_NON_TASK_MD reason.
+# The badge's two spellings (`TK86`): the retired task tool printed U+26A0 as `(!)`, so the
+# two read as one badge, and counting only the glyph let a change of character pass.
 WARN_SPELLINGS = (WARN, '(!)')
 _CODE_SPAN_BADGE = re.compile(r'`[^`\n]*`')
 
@@ -1044,7 +1070,7 @@ def check_ledger_row_ids(fail):
             fail('%s names %s, which %s has no task file for. Since the 2026-09-06 '
                  'cutover the tree is the sole authority and %s carries no row table at '
                  'all; a row that names an id with no task file is a citation to nothing. '
-                 'File it (`python scripts/task.py new ... --id <ID>`) or remove the row.'
+                 'File it (`context-engine task new`) or remove the row.'
                  % (ROOT_BOARD, ', '.join(repr(m) for m in missing), TASKS_DIR, ROOT_BOARD))
         known.update(tree_ids)
     for i, ln in enumerate(lines, 1):
@@ -1207,9 +1233,7 @@ _READ_SHOW_IDS = re.compile(r'^show (.*)$')
 # "At NEXT" means at NEXT OR ABOVE (`_ASK_NAG_PRIS`, decided 2026-09-28): the nag exists
 # so the user is asked, and an ask promoted to NOW is at least as pressing as one at NEXT;
 # a promotion must never be the way to silence it.
-# The id pattern is a COPY of `scripts/task.py::ASK_ID`, not an import, for the reason
-# TASKS_NON_TASK_MD gives (and `_ASK_NAG_PRIS` a copy of `task.py::ASK_NAG_PRIS`). The
-# trailing guard is `[\w-]`, not `\W`, so `ASK-3b` and `ASK-3-x` are not read as `ASK-3`,
+# The trailing guard is `[\w-]`, not `\W`, so `ASK-3b` and `ASK-3-x` are not read as `ASK-3`,
 # and `nonetheless` is not read as `none`.
 _ASK_ID = re.compile(r'^ASK-\d+$')
 _ASK_NAG_PRIS = ('NOW', 'NEXT')
@@ -1296,14 +1320,14 @@ def check_session_receipt(fail):
     if not any(_LINT_RECEIPT.search(ln) for ln in norm):
         fail('%s: the newest entry (%s) has no `task lint: clean (N checks, M task '
              'file(s) parsed)` / `task lint: N violation(s)` line. Paste the literal '
-             'output of `python scripts/task.py lint` -- it is the proof the tree was '
+             'output of the retired task tool\'s lint -- it is the proof the tree was '
              'linted before the commit (CLAUDE.md, the receipt rule).'
              % (ROOT_LEDGER, head[:80]))
     reads = [m.group(1) for ln in norm for m in _READ_RECEIPT.finditer(ln)]
     if not reads:
         fail('%s: the newest entry (%s) has no `read: %s` line. It is the honest '
              'self-report of where the session entered: the board query alone, the board '
-             'plus the one-hop note, or a named row\'s `task.py show` (TK98).'
+             'plus the one-hop note, or a named row\'s `task show` (TK98).'
              % (ROOT_LEDGER, head[:80], ' | '.join(READ_VOCAB + (READ_SHOW_TOKEN,))))
     shown = set()
     for r in reads:
@@ -1405,10 +1429,10 @@ _COUNT_NUM = r'(?<![\w.,\-])(?:\d[\d,]*|%s)' % _COUNT_WORDS
 # still caught.
 _COUNT_PATTERNS = (
     ('checks', re.compile(r'%s\s+checks?\b' % _COUNT_NUM, re.I),
-     'the tool prints its own check count (`handoff_lint.py`, `task.py lint`)'),
+     'the tool prints its own check count (`handoff_lint.py`, `context-engine lint`)'),
     ('open tasks/rows', re.compile(
         r'%s\s+(?:open\s+(?:tasks?|rows?|items?)|task\s+files?)\b' % _COUNT_NUM, re.I),
-     '`python scripts/task.py counts`'),
+     '`context-engine task list`'),
     ('tests', re.compile(r'%s\s+tests?\b' % _COUNT_NUM, re.I),
      "`formal/FINAL_REVIEW.md`'s generated counts block (verify.sh step 4e)"),
 )
@@ -1457,13 +1481,12 @@ _COUNT_APPEND_ONLY = re.compile(r'\*\*LIVING\b[^\n*]*append-only', re.I)
 # historically-true cap still has a way out: quote it (```3```) or put it in a FROZEN /
 # append-only file. Fence, quote, banner and task-``## Log`` escapes all still apply.
 #
-# The live values are this script's OWN constants, not a read of ``tasks/config.json``:
-# the script imports nothing from the tool it cross-checks, and NEXT_MAX is already pinned
-# equal to ``budgets.NEXT`` by
+# The live values are this script's OWN constants, not a read of ``context.toml``;
+# NEXT_MAX is already pinned equal to ``[working.caps] NEXT`` by
 # tests/test_handoff_lint_b_prime.py::test_next_cap_matches_the_shipped_tree_budget. NOW's
 # 1 is ``check_priority_capacities``' ``len(now) != 1``.
 TIER_CAPS = {'NOW': 1, 'NEXT': NEXT_MAX}
-CAP_HOME = '`tasks/config.json` `budgets` (mirrored by `handoff_lint.py::NEXT_MAX`)'
+CAP_HOME = '`context.toml` `[working.caps]` (mirrored by `handoff_lint.py::NEXT_MAX`)'
 _CAP_WORDS = ('one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten')
 _CAP_NUM = r'(?<![\w.,\-])(?P<num>\d+|(?i:%s))\b' % '|'.join(_CAP_WORDS)
 # Two phrasings, both measured against the live scope on 2026-10-07 (3 hits, 2 of them
@@ -1814,8 +1837,7 @@ def check_still_owed_fresh(fail):
 
 
 # --- Task-id citations (check_task_citations, TK-324, DEC-36) ----------------------------
-# The fast twin of tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example
-# (which stays as the backstop, in tests-tile:2/4): every task-id-shaped token outside
+# The one guard on cited ids (TK-409): every task-id-shaped token outside
 # ``tasks/`` must resolve to a known id. Two shapes, one prefix:
 #   * the RUN-TOGETHER form (prefix + digits, the retired pre-engine form) is legal only as
 #     an ALIAS of an engine record -- old prose cites the pre-engine ids -- so a run-together
@@ -1892,6 +1914,8 @@ CHECKS = (
     check_active_plans_closed_rows,
     # Appended 2026-12-08 (task ``TK-324``, DEC-36).
     check_task_citations,
+    # Appended 2026-12-31 (task ``TK-409``).
+    check_banner_size,
 )
 
 

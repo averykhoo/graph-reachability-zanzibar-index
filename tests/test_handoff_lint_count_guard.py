@@ -130,7 +130,7 @@ ACTIVE_PLAN_BANNER = (
     "**ACTIVE-PLAN 2026-09-08.** Body is provenance; corrections appended dated.\n"
 )
 
-# A task file as `scripts/task.py` writes one: frontmatter, summary, Traps, Read first,
+# A task file in the pre-engine form: frontmatter, summary, Traps, Read first,
 # then the append-only `## Log` last. The section ORDER is the thing under test -- the
 # check reads until `## Log` and stops, so a fixture that put the Log first would pass
 # for the wrong reason.
@@ -365,9 +365,7 @@ def test_a_task_files_log_is_append_only_and_its_body_is_not(run_check):
 def test_tasks_non_task_md_is_out_of_scope(run_check):
     """`README.md` and the `BANNER.md` tombstone are not tasks.
 
-    Same skip, and the same duplicated-tuple caveat, as `_tree_ids`: `TASKS_NON_TASK_MD`
-    is copied from `scripts/task.py::NON_TASK_MD` rather than imported so one bug cannot
-    corrupt both sides.
+    Same skip as `_tree_ids` (`TASKS_NON_TASK_MD`).
     """
     prose = "# not a task\n\nIt runs 12 checks.\n"
     assert run_check({"tasks/README.md": prose}) == []

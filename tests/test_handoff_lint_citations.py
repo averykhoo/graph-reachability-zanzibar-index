@@ -1,9 +1,7 @@
 """TK-324 (DEC-36): ``scripts/handoff_lint.py::check_task_citations`` and the engine-ledger
 ``asked:`` receipt.
 
-The citation check is the fast twin of
-``tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example`` (kept as the
-backstop). Every token below is BUILT from parts, never spelled: this file is a ``.py``
+The citation check is the one guard on cited task ids (TK-409). Every token below is BUILT from parts, never spelled: this file is a ``.py``
 inside the scan, and a spelled unresolvable token would redden the live-tree pin forever
 (the 2026-12-05c close and DEC-36 both did exactly that).
 

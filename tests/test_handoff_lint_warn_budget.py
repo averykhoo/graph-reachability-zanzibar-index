@@ -2,8 +2,8 @@
 budget in `HANDOFF.md` counts BOTH spellings of the badge and exempts only code.
 
 THE DEFECT. Until 2026-10-13 the count was `sum(ln.count(WARN))` -- the U+26A0 glyph only.
-`task.py board` folds that glyph to `(!)` (`task.py::ASCII_FOLD`), so the two spellings
-are one badge at the read surface, yet a trap typed `(!)` cost nothing (observed
+The task tool's board (retired) folded that glyph to `(!)`, so the two spellings
+were one badge at the read surface, yet a trap typed `(!)` cost nothing (observed
 2026-09-19d: the same banner line was RED at 11 with the glyph and green with `(!)`). And
 the counter had no escape, so NAMING the badge in backticks spent budget, which pushed
 authors to the ASCII spelling. Nothing tested the check at all.
@@ -43,7 +43,6 @@ Run on a temp-dir COPY after a clean baseline; anchors asserted to occur exactly
 
 from __future__ import annotations
 
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -65,16 +64,6 @@ def _red(tmp_path, monkeypatch, body: str) -> list[str]:
 
 def _traps(n: int, badge: str) -> str:
     return "\n".join("- %s **trap %d** do not do X." % (badge, i) for i in range(n))
-
-
-def test_the_badge_spellings_match_what_board_folds_it_to():
-    """The second spelling is not a guess: it is what `task.py board` prints."""
-    spec = importlib.util.spec_from_file_location(
-        "tk86_task", str(REPO_ROOT / "scripts" / "task.py"))
-    task = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(task)
-    assert task.ASCII_FOLD[GLYPH] in handoff_lint.WARN_SPELLINGS
-    assert GLYPH in handoff_lint.WARN_SPELLINGS
 
 
 def test_exactly_the_budget_is_green(tmp_path, monkeypatch):

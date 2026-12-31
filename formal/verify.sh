@@ -770,8 +770,8 @@ MIN_CONF_ALL=1297
 #   `pytest tests/ -q --collect-only` -> 1749. No drift.
 # MECHANICAL FROM 2026-10-13 (TK99): `python -m formal.conformance.doc_counts --generate`
 #   raises this floor (and MIN_CONF_HEAVY / MIN_CONF_REST / MIN_CONF_ALL) to the live
-#   collected count, UPWARD ONLY (doc_counts.py::ratchet_floors, max(floor, live), the
-#   scripts/task.py::ratchet_min_parsed rule), and `--check` (step 4e) refuses a floor
+#   collected count, UPWARD ONLY (doc_counts.py::ratchet_floors, max(floor, live)),
+#   and `--check` (step 4e) refuses a floor
 #   below its live count (doc_counts.py::floor_headroom). Pinned with sabotage in
 #   tests/test_tk99_floor_ratchet.py. Measured 2026-10-13 before it landed: this floor
 #   1749 vs `pytest tests/ -q --collect-only` -> 2283, i.e. 534 tests of headroom (the
@@ -794,7 +794,11 @@ MIN_CONF_ALL=1297
 #   (add_edge/remove_edge emits, transitive, delta_store_id) and
 #   tests/test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes. 1 came:
 #   tests/test_tk79_subject_gc_strip_arm.py, the rewrite of one of the 8.
-MIN_TESTS_ALL=8547
+# LOWERED 2026-12-31 (TK-409, the retired task tool deleted): 8547 -> 8439, `--collect-only` on both trees. 110 ids
+#   went: 106 of tests/test_tasktool.py, 2 params of tests/test_read_scope_guard.py, 1 of
+#   tests/test_handoff_lint_warn_budget.py, 1 renamed in tests/test_tk130_handoff_size_caps.py. 2 came in the latter.
+#   No server-backed module changed, so the pg floors stand.
+MIN_TESTS_ALL=8439
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -1400,70 +1404,10 @@ run_lean() {
   echo "--- [4e/7] + [4f/7] MOVED to the records phase (TK-319): bash formal/verify.sh records ---"
 
   # -------------------------------------------------------------------------- #
-  # 4g. THE TASK TREE LINT. Since the 2026-09-06 cutover the tree under tasks/ is
-  # the SOLE authority on open work -- and until this step landed (2026-09-07b,
-  # TK57) exactly ONE of its lint checks reached the gate, indirectly, through
-  # check_priority_capacities' tree fallback riding 4f. Everything else the tool
-  # polices -- deps resolve, parents exist and are open, filenames match ids, the
-  # closed field agrees with the directory, labels are in vocabulary, min_parsed,
-  # the BANNER.md tombstone, parent depth -- reached the gate only via the pytest
-  # tiles, which run the tool's UNIT TESTS against synthetic corpora and never
-  # lint the live tree. A tool whose tests are gated and whose corpus is not is
-  # a tool that is correct about nothing in particular.
-  #
-  # This was promised repeatedly and never landed: the deleted .scratch/tasktool/
-  # carried it as graduation condition 21, as a same-commit requirement, and as
-  # THE open dependency in two proof documents. Filed as TK57 when that directory
-  # went; landing it here closes it.
-  #
-  # It rides `lean` for the reason 4d/4e/4f do -- pure Python, no Lean toolchain,
-  # sub-second -- and NOT as an eleventh phase, which would mean propagating a new
-  # phase count through CLAUDE.md and the gate runbook for a check with no
-  # toolchain of its own. Same consequence as 4e/4f, now extended: a tasks/-only
-  # edit needs `lean` green before push. (History: the step is retired, below, and since
-  # TK-319 the record checks run in the `records` phase, the eleventh after all.)
-  #
-  # Deliberately NOT restated here: how many checks the tool runs. task.py's
-  # LINT_CHECKS is the home for that number (check 13 was retired at the cutover
-  # and its number is never reused), and a count in this comment would be wrong
-  # at the next renumbering -- which is the very defect class TK58 exists to stop.
-  #
-  # SABOTAGE (docs/sabotage-procedure.md), run 2026-09-07b. The FIRST sabotage
-  # attempted was a second NOW row, and it was DISCARDED as non-attributable: 4f
-  # catches that too (check_priority_capacities' tree fallback), so the phase would
-  # have gone red one step earlier and proved nothing about 4g. The sabotage has to
-  # break something ONLY this step sees. Used instead: a dangling dep, `deps: []` ->
-  # `deps: [NOSUCH1]` on one task file. Observed, both steps run on that same tree::
-  #
-  #     4f  handoff_lint: clean (11 checks)                              rc=0
-  #     4g  --- [4g/7] task tree lint (scripts/task.py lint) ---
-  #         task lint: 1 violation(s)
-  #           FAIL: .../tasks/TK66-....md: dep 'NOSUCH1' resolves to no task (open or
-  #           closed). ... a dep that resolves to nothing blocks forever.
-  #
-  # Use a NON-MINTED-SHAPE id for this. The first run used `TK999`, and writing that
-  # into the session ledger turned
-  # tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example red: it
-  # pins, with zero headroom, that exactly ONE `TK`-shaped token repo-wide resolves
-  # to no task. That pin is correct and caught this; do not add an exemption to it.
-  #         FAIL: task tree lint (see above)                             rc=1
-  #
-  # 4f green and 4g red on ONE tree is the whole point of the step: it is coverage
-  # 4f does not have. The `=== lean phase ... PASSED ===` line did NOT print, which
-  # is the wiring being tested here -- the `||` aborts before the phase can declare
-  # success.
-  #
-  # INSTRUMENT CONTROL: on the restored tree this step prints `task lint: clean` at
-  # rc=0, so the red is attributable to the sabotage and not to a tree that was
-  # already dirty.
+  # 4g. RETIRED 2026-11-03 (context-engine CE-167). The record engine owns tasks/ and
+  # `context-engine lint` checks it (the `records` phase's R4, gate.yml's `engine-lint`). The
+  # step keeps its number; the tool it ran is deleted (TK-409).
   # -------------------------------------------------------------------------- #
-  # RETIRED 2026-11-03 (context-engine CE-167). The record engine owns tasks/ since its adoption:
-  # its records are not task.py's format, and task.py refuses a tree with the engine's config
-  # beside it (scripts/task.py::refuse_engine_tree). The tree's lint is now `context-engine lint`
-  # (schema, ids, aliases, the NOW/NEXT caps, deps), the gate's last step (CLAUDE.md § Gate). Since
-  # TK-319 the `records` phase runs it (R4) where the engine env exists; CI runs it as gate.yml's
-  # `engine-lint` job, since CI does not install the engine. The step keeps its number so the
-  # records above still read; task.py's own tests still run in the tiles.
   echo "--- [4g/7] task tree lint: RETIRED 2026-11-03 (the record engine's lint, CLAUDE.md § Gate) ---"
 
   # -------------------------------------------------------------------------- #
@@ -1515,7 +1459,7 @@ run_records() {
 
   # -------------------------------------------------------------------------- #
   # 4f. THE HANDOFF LINT. The board files carry capacities that are prose until
-  # something checks them: exactly one NOW row, the NEXT cap (tasks/config.json), a trap
+  # something checks them: exactly one NOW row, the NEXT cap (context.toml), a trap
   # budget, line ceilings, a liveness declaration on every history file, and the
   # bold-caps ratchets. It rode the `lean` phase until TK-319 (2026-12-11), keyed on every
   # file, so a HANDOFF-only edit needed a Lean rebuild. Now it runs here, in `records`, the

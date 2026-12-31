@@ -24,8 +24,7 @@ another number under the pin.
 
 THE FLOOR RATCHET (TK99, 2026-10-13). `--generate` ALSO raises the collection
 floors in `formal/verify.sh` -- `MIN_TESTS_ALL`, `MIN_CONF_HEAVY`, `MIN_CONF_REST`
-and `MIN_CONF_ALL` -- to the live collected counts, UPWARD ONLY, exactly as
-`scripts/task.py::ratchet_min_parsed` does for `min_tasks_parsed`. Before this,
+and `MIN_CONF_ALL` -- to the live collected counts, UPWARD ONLY. Before this,
 those floors were raised by hand and every re-measurement found headroom (1, 17,
 62, 70, 86, 160, and 534 on 2026-10-13: 534 `tests/` cases deletable with every
 tile green). Adding a test already turns `lean` red here (the block carries the
@@ -159,8 +158,7 @@ def ratchet_floors(verify_sh: pathlib.Path, live_tests: int, live_heavy: int,
     """Raise verify.sh's collection floors to the live counts; NEVER lower one.
     Returns `(name, old, new)` for each floor that moved ([] == file untouched).
 
-    THE RULE, per floor, is `scripts/task.py::ratchet_min_parsed`'s:
-    `max(floor, live)`. HEADROOM (floor < live, i.e. tests that could be deleted
+    THE RULE, per floor, is `max(floor, live)`. HEADROOM (floor < live, i.e. tests that could be deleted
     with the gate green) is closed; a BREACH (floor > live, tests were lost) is left
     exactly as it is, so the gate stays red on it. A ratchet that lowered a floor
     to make a run green would be the thing the floor exists to catch.

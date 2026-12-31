@@ -96,7 +96,7 @@ def _write_tasks(root: Path, pris: dict[str, str]) -> None:
     d.mkdir(parents=True)
     # A tombstone decoy: tasks/BANNER.md was retired at the 2026-09-06 cutover, but this
     # linter still excludes it by NAME (TASKS_NON_TASK_MD), and the decoy `pri: NOW` line
-    # is what proves the exclusion. task.py's own lint check 12 is what refuses the file.
+    # is what proves the exclusion. the engine lint is what refuses the file.
     (d / "BANNER.md").write_text("2026-08-21 banner\npri: NOW\n", encoding="utf-8")
     for tid, pri in pris.items():
         (d / f"{tid}-x.md").write_text(TASK_FILE.format(tid=tid, pri=pri), encoding="utf-8")
@@ -116,7 +116,7 @@ def _write_ledger(root: Path, newest_body: str, older_body: str = "") -> None:
 
 def test_capacities_read_the_board_while_it_has_a_table(tmp_path, monkeypatch):
     """Pre-cutover behaviour is unchanged: the board's rows are the ranking, and a tree
-    that disagrees (two NOW files) is NOT consulted -- task.py lint check 5 owns that."""
+    that disagrees (two NOW files) is NOT consulted -- the engine lint owns that."""
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     (tmp_path / "HANDOFF.md").write_text(TABLE_BOARD, encoding="utf-8")
     _write_tasks(tmp_path, {"P3": "NOW", "P6": "NOW"})
@@ -157,16 +157,14 @@ def test_capacities_fall_back_to_the_tree_when_the_table_is_gone(tmp_path, monke
 
 
 def test_next_cap_matches_the_shipped_tree_budget():
-    """Two independent checkers enforce the NEXT cap: `task.py lint` reads
-    `tasks/config.json` budgets.NEXT, and `handoff_lint.py` carries its own NEXT_MAX
-    (it imports nothing from the tool it cross-checks). Independence is the point, but
-    two copies of one number drift -- so the VALUES are pinned equal here. Raised to 5
-    together on 2026-10-04g (user instruction).
-    """
-    import json
-    cfg = json.loads((REPO_ROOT / "tasks" / "config.json").read_text(encoding="utf-8"))
-    assert handoff_lint.NEXT_MAX == cfg["budgets"]["NEXT"], (
-        handoff_lint.NEXT_MAX, cfg["budgets"])
+    """Two independent checkers enforce the NEXT cap, the engine lint from `context.toml`
+    and `handoff_lint.py` from NEXT_MAX; two copies of one number drift, so they are
+    pinned equal (NOW's one too)."""
+    import tomllib
+    caps = tomllib.loads((REPO_ROOT / "context.toml").read_text(encoding="utf-8"))
+    caps = caps["working"]["caps"]
+    assert (caps["NOW"], caps["NEXT"]) == (1, handoff_lint.NEXT_MAX), (
+        caps, handoff_lint.NEXT_MAX)
 
 
 def test_capacities_do_not_coast_on_an_empty_tree(tmp_path, monkeypatch):
@@ -201,10 +199,7 @@ def test_zero_now_message_is_true_of_zero(tmp_path, monkeypatch):
     when the check gained its tree fallback -- before that a board with no NOW row
     tripped the "no board rows" branch instead.
 
-    One check, one message, true on both sides of the `!=` -- the same resolution as
-    `tests/test_tasktool.py::test_regression_zero_now_message_is_true_of_zero`, which
-    pins the sibling. The two checkers disagreeing about one invariant is worse than
-    either being wrong alone: whichever you meet first teaches you the rule.
+    One check, one message, true on both sides of the `!=`.
     """
     monkeypatch.setattr(handoff_lint, "REPO", str(tmp_path))
     (tmp_path / "HANDOFF.md").write_text(STUB_BOARD, encoding="utf-8")
@@ -397,7 +392,8 @@ def test_the_two_checks_are_in_the_list_and_nothing_was_inserted():
     assert names[12] == "check_still_owed_fresh", names  # TK97, appended 2026-10-13
     assert names[13] == "check_active_plans_closed_rows", names  # TK-275, appended 2026-11-22
     assert names[14] == "check_task_citations", names  # TK-324, appended 2026-12-08
-    assert len(names) == 15, names
+    assert names[15] == "check_banner_size", names  # TK-409, appended 2026-12-31
+    assert len(names) == 16, names
 
 
 # --- check_session_receipt: the conditional `asked:` receipt (TK96, 2026-09-27) ----------
