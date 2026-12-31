@@ -4,12 +4,14 @@ id: TK-340
 title: Paranoia guard raised from residue to full after rebuild_index refuses every later commit
 brief: Healthy commits refused; repro first; never fix by skipping the check
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-22a
 created: 2026-12-23
-moved: 2026-12-22a
-updated: 2026-12-28a
+moved: 2026-12-26a
+updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Paranoia guard raised from `residue` to `full` after `rebuild_index` refuses every later commit.
@@ -31,3 +33,5 @@ First step: a minimal repro as a red test. Then advance or reset `wm` correctly 
 ## Log
 
 - 2026-12-28a (claude-code/claude-sonnet-5-6): Repro saved in docs/evidence/tk340-raise-repro-2026-12-23/ (p6_head.py; a second verifier saw the refusal then). 2026-12-28, tree ce72a8a, SQLite: p6_head.py prints ok, with bulk True and False. READ in src/zanzibar/graphindex/invariants.py::verify_outbox_deltas: a SNAPSHOT outbox row voids the claims below it and sets verify_all; the ParanoiaGuard docstring no longer lists this case. Looks fixed; left open, no pinning test looked for. p5_new.py no longer runs (stubs the removed _flush_outbox).
+- 2026-12-26a (claude-code/cloud): closed: The guard has no watermark over log rows any more. Pinned by tests/test_tk404_changes_reported.py::test_a_guard_raised_to_full_after_a_rebuild_accepts_a_healthy_commit.
+  residual risk: RISK-49

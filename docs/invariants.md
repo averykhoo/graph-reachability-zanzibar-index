@@ -342,3 +342,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the changes are kept only for stores with derived relations (cascade_hears)
 - **control:** collective: no such cache exists; read this before adding one
 - **from:** TK-335, session 2026-12-26a
+
+## RISK-49: A guard raised from residue to full in the middle of a transaction does not check the changes made before the raise
+
+- **affects:** the full self-check, a test and debugging tier
+- **why not eliminated:** reports are recorded only at the full tier
+- **control:** individual: set the tier when the session is opened, before any write
+- **from:** TK-340, session 2026-12-26a
