@@ -55,3 +55,7 @@ body_sha: sha256:93d838577fca87eeffa2cede28062b2c401a5d2441d8d31c5b7f33692070a92
 * **Scope hooks, not features**: object wildcards on derived relations and wildcard
   usersets over derived relations both need symbolic composition through residues
   (a symmetric subject-keyed residue) — loud compile errors until someone builds it.
+
+## Amendments
+
+- **2026-12-26a (claude-code/cloud):** Since DEC-50 (2026-12-30) the in-transaction cascade works from changes held in memory (graphindex/unheard.py); there is no outbox table.
