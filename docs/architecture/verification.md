@@ -1,7 +1,7 @@
 # Verification machinery
 
 The repo's correctness story is layered redundancy: an independent oracle, a
-lockstep matrix, per-commit invariants, delta-scoped verification, and fuzzing.
+lockstep matrix, per-commit invariants, a check of what the cascade was told, and fuzzing.
 **Never edit a golden or oracle result to make a refactor pass** — the oracle and
 goldens ARE the behavioral spec.
 
@@ -46,9 +46,9 @@ deployment runs with this entire layer dark" — until 2026-09-19; that was true
 ZT-P1-3 wired the tiers and stale after. The live caller census is
 `grep -rn 'install_paranoia(' --include=*.py`. Inside every `session.commit()`:
 
-* **pre-commit** (in-transaction; violation aborts): `check_invariants` + the
-  delta-scoped verifier (§8.3: per outbox row, BFS over direct edges vs closure row
-  vs claimed flip);
+* **pre-commit** (in-transaction; violation aborts): `check_invariants` +
+  `check_changes_reported` (each pair the writes changed was reported to the cascade, and the
+  last report says what is stored);
 * **post-commit** (fresh session, same bind): `check_invariants` again — catches
   commit-boundary/session-state bugs.
 
@@ -65,12 +65,10 @@ identical on unmutated traffic) and which therefore ships with a permanent fault
 sabotage: `tests/test_cascade_fixpoint_tier.py`. Design:
 [`../tk82-cascade-fixpoint-tier-2026-09-19.md`](../tk82-cascade-fixpoint-tier-2026-09-19.md).
 
-**What `check_invariants` actually runs** (read off the function body, 2026-07-26 — its
-own docstring says "I1–I6 + I10" and is wrong, and two docs used to give two other
-lists): node encoding, then **I1, I2**, then via `_check_derived_invariants` **I3, I13,
-I4, I5, I6, I7** (the schema-dependent ones, gated on `schema_info` being supplied), then
-via `_check_outbox_sanity` **I10**. That is **I1–I7 + I10 + I13**. Where a doc and the
-code disagree, the code wins.
+**What `check_invariants` actually runs** (the function body is the authority): node
+encoding, then **I1, I2**, then via `_check_derived_invariants` **I3, I13, I4, I5, I6, I7**
+(the schema-dependent ones, gated on `schema_info` being supplied), and **I14**. Where a doc
+and the code disagree, the code wins.
 
 The full invariant vocabulary, and where each is actually checked:
 
@@ -85,7 +83,6 @@ The full invariant vocabulary, and where each is actually checked:
 | I7 | residue-version monotonicity (per row lineage) | `check_invariants` (needs the caller's `residue_versions` dict) |
 | I8 | stratification | **compile time**, not per commit |
 | I9 | fixpoint audit (a second reconcile changes nothing) | `DeltaProcessor.audit_fixpoint`, run per-op by the matrix/parity graph backends — **not** by `check_invariants` |
-| I10 | outbox well-formedness | `check_invariants` → `_check_outbox_sanity` |
 | I11 | read purity | test-level assertions, not per commit |
 | I12 | rejection cleanliness (row-multiset snapshots) | test-level, per op in the matrix/ParityEngine |
 | I13 | refcount = direct-edge degree | `check_invariants` (needs `schema_info`) |

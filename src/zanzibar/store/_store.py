@@ -506,7 +506,7 @@ class Store:
         explicit choice is never overridden by the environment.
         """
         # Provenance (moved out of the docstring, TK123 item 14): boolean spec sec 8.1;
-        # residue = the I6 family, ZT-P0-1; full = I1-I7/I10/I13; 4.8-10x is
+        # residue = the I6 family, ZT-P0-1; full = I1-I7/I13/I14; 4.8-10x is
         # benchmarks/results/BASELINE_2026-07-13.md.
         # Provenance (moved out of the docstring, TK123 item 14): `TK136`; zero-trust review
         # ZT-P1-3.

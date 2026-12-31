@@ -86,7 +86,7 @@ is caught; see the tier above).
 # is TK118.
 # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.1/§8.2; boolean spec
 # §8.1; pin: ``tests/test_reg14_residue_gc_elision.py``; ``tests/test_p12_severity_sign.py``;
-# ``tests/test_tk118_residue_i14.py``; I1/I2/I3/I13/I14 + I4-I7 + I10; `docs/perf-next-
+# ``tests/test_tk118_residue_i14.py``; I1/I2/I3/I13/I14 + I4-I7; `docs/perf-next-
 # round.md`; TK74, docs/tk74-staleness-net-2026-09-18.md sec 9.2 / sec 10.3.
 
 from __future__ import annotations
@@ -242,7 +242,7 @@ def _fail(msg: str) -> NoReturn:
 def check_invariants(session: Session, store_id: str,
                      schema_info: 'SchemaInfo | None' = None,
                      residue_versions: dict[int, int] | None = None) -> None:
-    """Assert I1-I7 + I10 + I13 + I14 (+ node encoding) over the store's
+    """Assert I1-I7 + I13 + I14 (+ node encoding) over the store's
     committed-or-pending rows.
 
     Read that list against the BODY below, not against prose elsewhere: three
@@ -842,7 +842,9 @@ class ParanoiaGuard:
     NOT seen: a statement of anybody else on the pair tables. The package writes pairs
     through the connection, and says what it wrote: a write call when it sends its rows
     (``note_edge_flips``, ``note_node_writes``) and a bulk build (``note_bulk_load``). The
-    whole-store audit of ``check_invariants`` finds what such a statement broke.
+    whole-store audit of ``check_invariants`` finds what such a statement broke. Nor a
+    savepoint opened below the Session (a raw ``SAVEPOINT``, ``Connection.begin_nested``):
+    after its rollback a healthy commit can be refused, so use ``Session.begin_nested``.
     """
 
     def __init__(self, session: Session, store_id: str,
@@ -866,7 +868,7 @@ class ParanoiaGuard:
         self.heard: Heard = {}
         # ``heard`` as each open savepoint found it, for its rollback.
         self._saved: dict[object, Heard] = {}
-        self._ended: tuple[object, Heard | None] = (None, None)
+        self._released: object = None
 
     def after_transaction_create(self, transaction) -> None:
         if transaction.nested:
@@ -876,25 +878,22 @@ class ParanoiaGuard:
         """Forget the recorded flips when the ROOT transaction ends (commit, rollback or
         ``close``). Kept past a rollback, a stale ``was_present`` would be compared with what
         ANOTHER session committed since."""
-        self._ended = (transaction, self._saved.pop(transaction, None))
-        if transaction.parent is None:
+        if transaction.nested:
+            # Released, rolled back or closed: the last two take the rows back, and ``close()``
+            # sends no other event.
+            was = self._saved.pop(transaction, None)
+            if transaction is not self._released:
+                self.heard = was if was is not None else dict.fromkeys(self.heard)
+            self._released = None
+        elif transaction.parent is None:
             self.touched.clear()
             self.heard.clear()
             self._saved.clear()
-            self._ended = (None, None)
+            self._released = None
             self.residues = Touched()
 
-    def after_soft_rollback(self, transaction) -> None:
-        """A savepoint's rollback takes ``heard`` back to what it was with the rows. Any
-        other rollback leaves the directions unknown."""
-        ended, was = self._ended
-        if ended is transaction and was is not None:
-            self.heard = was
-        else:
-            self.forget_directions()
-
     def forget_directions(self) -> None:
-        """The reports no longer say what is stored (a build, a rollback not followed)."""
+        """The reports no longer say what is stored (a build in one step)."""
         self.heard = dict.fromkeys(self.heard)
 
     def _crossable_types(self) -> frozenset[str]:
@@ -991,6 +990,7 @@ class ParanoiaGuard:
         # such savepoint" on an outer rollback). The I14 sets are emptied only by a
         # real commit, too (see __init__). So only the ROOT commit runs this hook.
         if sess.in_nested_transaction():
+            self._released = sess.get_nested_transaction()
             return
         self.i14_entities.clear()
         self.i14_types.clear()
@@ -1235,9 +1235,5 @@ def install_paranoia(session: Session, store_id: str,
     @event.listens_for(session, 'after_transaction_end')
     def _transaction_ended(_sess: Session, transaction) -> None:
         guard.after_transaction_end(transaction)
-
-    @event.listens_for(session, 'after_soft_rollback')
-    def _rolled_back(_sess: Session, transaction) -> None:
-        guard.after_soft_rollback(transaction)
 
     return guard

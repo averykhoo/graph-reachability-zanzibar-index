@@ -132,7 +132,7 @@ old names on purpose. There are no compatibility shims: the old names do not imp
 | `legacy/` (v1-v3 indexes) | deleted; `MultiSet` -> `zanzibar.graphindex.multiset`, itself deleted 2026-12-25. Where to read v1-v3: [`index-history.md`](./index-history.md) |
 | `StoreV4` / `NodeV4` / `EdgeV4` (table `store_v4` / `node_v4` / `edge_v4`) | `Store` / `Node` / `Edge` (`store` / `node` / `edge`) |
 | `ResidueV1` / `ResidueRefV1` (`residue_v1` / `residue_ref_v1`) | `Residue` / `ResidueRef` (`residue` / `residue_ref`) |
-| `DeltaOutboxV1` (`delta_outbox_v1`) | `DeltaOutbox` (`delta_outbox`) |
+| `DeltaOutboxV1` (`delta_outbox_v1`) | `DeltaOutbox` (`delta_outbox`), since removed |
 | `TupleV1` (`tuple_v1`) | `RelationTuple` (`relation_tuple`) |
 | `SchemaV4` (`schema_v4`) | `SchemaRecord` (`schema_record`) |
 | `TupleLogV1` / `IndexCursorV1` (`tuple_log_v1` / `index_cursor_v1`) | `TupleLog` / `IndexCursor` (`tuple_log` / `index_cursor`) |

@@ -706,7 +706,7 @@ UNDECORATED = {
                  'note_residue_writes note_implicit heard_set note_built'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
-        MEMORY: ('after_soft_rollback after_transaction_create after_transaction_end '
+        MEMORY: ('after_transaction_create after_transaction_end '
                  'forget_directions note_flush raise_to'),
         READS: '__init__',
         'flushes first, then calls decorated checkers': 'before_commit',

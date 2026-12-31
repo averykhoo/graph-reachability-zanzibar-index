@@ -9,13 +9,14 @@ SABOTAGES (SQLite), each seen red:
 * a changed pair that was not reported accepted: 8 failed, the same text;
 * the last report's direction not compared: ``a_flip_back_that_is_not_reported`` and
   ``the_last_report_still_counts``;
-* reports, or the touched pairs, kept past the transaction: 8 and 27 failed;
-* a savepoint's rollback keeping its reports: ``savepoint rolled back``, ``it was last reported
+* reports, or the touched pairs, kept past the transaction: 9 and 29 failed;
+* a savepoint's rollback or ``close`` keeping its reports: 5 failed, ``it was last reported
   added=False, which is not what is stored``;
+* a release taken for a rollback: ``savepoint released``, ``row was present=False``;
 * a savepoint's rollback forgetting all directions: ``the_last_report_still_counts``;
 * no ``note_built``: ``a_build_passes_the_full_tier[incremental]``, ``row was present=False``;
 * directions kept over a build in one step: ``a rebuild over a write made by hand``;
-* no report collected for the guard: 26 failed.
+* no report collected for the guard: 28 failed.
 """
 # TK-404, DEC-50.
 from __future__ import annotations
@@ -137,6 +138,7 @@ def test_what_one_transaction_reported_does_not_count_for_the_next(engine, monke
 
 
 @pytest.mark.parametrize('how', ['savepoint released', 'savepoint rolled back',
+                                 'savepoint closed', 'closed around a released one',
                                  'cascade inside, rolled back', 'two cascades',
                                  'a rebuild over a write made by hand'])
 def test_an_honest_transaction_passes_the_full_tier(engine, how):
@@ -155,6 +157,17 @@ def test_an_honest_transaction_passes_the_full_tier(engine, how):
             widx.add_tuple(*_OTHER)
             widx.remove_tuple(*_MEMBER)
             savepoint.rollback()
+        elif how == 'savepoint closed':
+            savepoint = session.begin_nested()
+            widx.add_tuple(*_OTHER)
+            proc.run_cascade()
+            savepoint.close()                           # takes the rows back, as a rollback does
+        elif how == 'closed around a released one':
+            savepoint = session.begin_nested()
+            with session.begin_nested():
+                widx.add_tuple(*_OTHER)
+                proc.run_cascade()
+            savepoint.close()
         elif how == 'cascade inside, rolled back':
             savepoint = session.begin_nested()
             widx.add_tuple(*_OTHER)

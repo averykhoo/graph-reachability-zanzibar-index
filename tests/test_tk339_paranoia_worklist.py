@@ -364,7 +364,8 @@ def test_ghost_pair_on_a_boolean_schema_names_the_closure_disagreement(monkeypat
 # --------------------------------------------------------------------------- #
 
 def test_the_residue_tier_records_no_flip():
-    session, widx, guard, si = _make(paranoia='residue')
+    # Boolean: on a plain schema no write reports anything, at any tier.
+    session, widx, guard, si = _make(boolean=True, paranoia='residue')
     _populate(widx)
     session.flush()
     assert guard.touched == {} and _n_edges(session) > 0

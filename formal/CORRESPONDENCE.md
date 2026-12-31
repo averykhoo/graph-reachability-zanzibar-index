@@ -439,7 +439,7 @@ Python runs. The omissions are now listed in §7 rather than left implicit.
 `_add_db_edges_unsafe`, `_add_indirect_edges_batch_unsafe`, `_change_edges_piece`, `_closure_rows`,
 `_evict_node` and `_name_entity` of `src/zanzibar/graphindex/core.py::ReachabilityIndex`, `_concrete_nodes_of_shape` of
 `WildcardIndex` and `_sync_residue_refs` of `DeltaProcessor` are gone. What they did is in
-`src/zanzibar/graphindex/overlay.py::Overlay`: `_set` / `_send_flips`, `change_direct`, `change_block`, `read_into` / `read_block`,
+`src/zanzibar/graphindex/overlay.py::Overlay`: `_set` / `_feed`, `change_direct`, `change_block`, `read_into` / `read_block`,
 `kill`, `_name_entities`, `nodes_of` and `_send_records`.
 2026-12-26 (`TK-366`, rows removed 2026-12-29 by `TK-372`): the pairs are read by
 `src/zanzibar/graphindex/pairfacts.py::SetPairs`, which the `Overlay` holds, and written by

@@ -59,8 +59,7 @@ whole-schema refusal.
 (synchronous v1; `_lock_store` already serializes it). Per stratum round: map the
 frontier to keys (§5.2), reconcile each, advance; assert quiescence after
 `len(strata)` rounds. The frontier is what the transaction's writes changed and no cascade
-has heard, kept in memory (`src/zanzibar/graphindex/unheard.py`), not read from the outbox;
-the watermark argument is accepted and ignored.
+has heard, kept in memory (`src/zanzibar/graphindex/unheard.py`) until the transaction ends.
 
 * **Deltas are invalidation signals, never state transfers.** Concrete leaf deltas
   take the cheap path (`reconcile_subjects`); symbolic (w-node) deltas, residue-version

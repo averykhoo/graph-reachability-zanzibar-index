@@ -272,7 +272,7 @@ See the paper at https://zanzibar.tech
 Boolean relations (`and`, `but not`) are supported by **both backends**. The set engine
 (`src/zanzibar/setengine/`) evaluates them on the fly with bitmap algebra; the graph index compiles
 them into **derived predicates** maintained by a delta processor — stratified
-incremental view maintenance over the closure's own delta stream (see
+incremental view maintenance over the closure's own changes (see
 [Booleans in the graph index](#booleans-in-the-graph-index-derived-predicates) below and
 the design doc [`docs/specs/graph-boolean-ivm-spec.md`](./docs/specs/graph-boolean-ivm-spec.md)). The shared
 expression AST from the parser (`Direct`/`Computed`/`TTU`/`Union`/`Intersection`/
@@ -645,8 +645,8 @@ read; symbolic (`'*'`) queries read the residue intensionally; ghosts ride the s
 * **TTU parents are stored tuples**, never computed membership (the oracle's — and
   Zanzibar's — semantics). A TTU over a derived relation with no direct restrictions is
   constantly empty, exactly as the oracle answers.
-* **Paranoia mode** runs the invariant checker (I1–I7, I10, I13) pre- and post-commit
-  plus delta-scoped verification per transaction. It is **ON by default in the TEST
+* **Paranoia mode** runs the invariant checker (I1–I7, I13, I14) pre- and post-commit,
+  and at the full tier checks that the cascade was told of every change. It is **ON by default in the TEST
   helper** (`tests/wildcard_helpers.make_wildcard_index`; pass `paranoia=False` for
   benchmarks or when a test corrupts state deliberately) and **OFF by default in
   `Store`**, which is the deployment-facing class.
