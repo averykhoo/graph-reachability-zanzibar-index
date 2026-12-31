@@ -49,8 +49,8 @@ pointer. Case histories go to the session log, detail to its home doc (`docs/REA
 - **Until 1.0 an upgrade or a repair may be "rebuild the index from the tuples" (DEC-48).** The
   stored tuples and their log are never thrown away, and a changed table layout gets NEW table
   names (the graph index's end in `_v2` today), so nothing old is destroyed and one can go back.
-- **The engine's board is the SOLE authority on open work.** `scripts/task.py` is RETIRED (its
-  tests stay); an old id resolves as an alias in `task show`.
+- **The engine's board is the SOLE authority on open work.** An old id resolves as an alias in
+  `task show`.
   * **Every re-rank, close and progress note goes through an engine op** (`task promote` /
     `task touch` / `task close` / `task set` / `task comment`), never a hand edit of a task
     file's frontmatter (the contract's § Rules).

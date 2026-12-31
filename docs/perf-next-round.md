@@ -16,7 +16,7 @@ measurement/gate hygiene.
 > **Read this before any perf work: perf is DEPRIORITIZED by the user's 2026-09-22c goal
 > decision, not abandoned.** There is no performance target, so a win cannot yet be shown
 > to be worth anything outside the repo. When perf reopens, **the first move is `TK34`**
-> (the regression canary), not an `R6-N` row. Reasoning: `python scripts/task.py show R6`,
+> (the regression canary), not an `R6-N` row. Reasoning: `context-engine task show R6`,
 > note 2026-09-22c; the decision: `docs/architecture/decision-log.md` § "The project goal".
 
 - Round 3 (P12-M, P12a/b, N4–N9, the P1 follow-up, P13) landed and pushed; retired

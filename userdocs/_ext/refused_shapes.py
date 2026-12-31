@@ -72,7 +72,7 @@ was never edited). Baseline rc=0; each line below is the literal observed result
 
 * S1, every ``REFUSED SHAPE`` renamed (23 replaced): rc=2, "refused-shapes: found no
   '# REFUSED SHAPE' comment block in src/zanzibar/schema/parser.py".
-* S2, an INSTEAD reworded to cite ``TK<999>`` (angle brackets added in this note only: tests/test_tasktool.py refuses an unfiled task id outside tasks/) and ``_private_helper``: rc=2, "rendered text
+* S2, an INSTEAD reworded to cite ``TK<999>`` (angle brackets added in this note only: scripts/handoff_lint.py refuses an unfiled task id outside tasks/) and ``_private_helper``: rc=2, "rendered text
   contains an internal task id 'TK<999>'" and "... a private name '_private_helper'".
 * S3, the header of an overridden block edited: rc=2, "this comment changed after its
   OVERRIDES entry was written (source fingerprint f3855e35a495, entry 9ef15783ed57)".

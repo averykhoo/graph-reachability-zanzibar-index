@@ -24,7 +24,7 @@ Sabotage (2026-10-28, ``docs/sabotage-procedure.md``), each restored byte-identi
 (``cmp``) and re-run green afterwards:
 
 1. Leak: the ``Store.check`` docstring (``src/zanzibar/store/_store.py``) got
-   ``" See TK_999."`` (written TK_999 here, so `tests/test_tasktool.py` does not read it as a
+   ``" See TK_999."`` (written TK_999 here, so `scripts/handoff_lint.py` does not read it as a
    citation of a task that does not exist; the injected and observed token was TK then 999). Observed::
 
        E       AssertionError: internal ids / private paths in public docstrings:

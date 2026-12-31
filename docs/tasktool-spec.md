@@ -1,4 +1,7 @@
-> **LIVING — the task tool's contract.** The tree is the repo's SOLE authority on open
+> **FROZEN 2026-12-31 (TK-409): provenance, not a living document.** The tool this file
+> describes, `scripts/task.py`, and its tests are deleted. The board is the record engine's.
+>
+> Its contract as it last stood: The tree is the repo's SOLE authority on open
 > work since the 2026-09-06 cutover (Phase B′, [`tree-sole-authority-spec-2026-08-29.md`](tree-sole-authority-spec-2026-08-29.md));
 > the 2026-08-23 → 2026-09-06 trial it was written for is over and its protocol is
 > FROZEN ([`tasktool-trial-protocol.md`](tasktool-trial-protocol.md)). At the cutover

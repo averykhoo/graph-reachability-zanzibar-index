@@ -5,8 +5,7 @@ could be deleted with every tile green): 1, 17, 62, 70, 86, 160, and on 2026-10-
 **534** (`MIN_TESTS_ALL=1749` against `pytest tests/ -q --collect-only` -> 2283).
 `formal/conformance/doc_counts.py::ratchet_floors` now runs inside
 `doc_counts --generate` and raises `MIN_TESTS_ALL` / `MIN_CONF_HEAVY` / `MIN_CONF_REST`
-to the live counts with `max(floor, live)` -- never lowering one, the rule
-`scripts/task.py::ratchet_min_parsed` already pins for `min_tasks_parsed` -- and DERIVES
+to the live counts with `max(floor, live)` -- never lowering one -- and DERIVES
 `MIN_CONF_ALL` as HEAVY + REST, so verify.sh's identity check holds by construction.
 `doc_counts.py::floor_headroom` makes `--check` (verify.sh step 4e) refuse a floor that
 sits below its live count by any other route (a hand edit).

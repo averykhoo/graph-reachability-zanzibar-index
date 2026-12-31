@@ -345,8 +345,3 @@ mode = "append-only, zanzibar's own: dated implementation divergences, not engin
 component = "Formal orientation note"
 path = "formal/HANDOFF.md"
 mode = "replaced; the Lean work's frontier note, capped by scripts/handoff_lint.py"
-
-[[routes]]
-component = "Retired task tool"
-path = "scripts/task.py"
-mode = "RETIRED 2026-11-03: refuses an engine tree; kept for its tests (fixtures and the corpus at 4826a01)"

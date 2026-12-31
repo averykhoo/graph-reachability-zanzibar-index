@@ -7,12 +7,12 @@ since 2026-10-07 (`TK131`): the last ones (2026-08-15 … 2026-08-28c) went verb
 that heading died in an earlier restructure and several docs still cited it until
 2026-08-16.) This file carries the formal subtree's *execution* state and its house rules.
 It does **not** rank anything: priorities for every open item, `formal/` included, live in
-the task tree (`python scripts/task.py board`; [`HANDOFF.md`](../HANDOFF.md) is a one-hop note).
+the board (`context-engine task list`; [`HANDOFF.md`](../HANDOFF.md) is a one-hop note).
 Pull in other docs only on demand:
 
 | doc | what it's for | when to read |
 |---|---|---|
-| `python scripts/task.py board` (+ [`../HANDOFF.md`](../HANDOFF.md), the one-hop note) | the task tree — what to pick up, and every open item's rank (`show <id>`) | to choose work, or to cite an item by id |
+| `context-engine task list` (+ [`../HANDOFF.md`](../HANDOFF.md), the one-hop note) | the board — what to pick up, and every open item's rank (`task show <id>`) | to choose work, or to cite an item by id |
 | `ARCHITECTURE.md` | the durable topical map (trust root, models, the theorem tables + scopes, pinning, residual surface) | for "how it all fits together" |
 | `FINAL_REVIEW.md` | the exact, clause-checked claim (plan §7 + cross-check), and the only home for live counts | for the precise wording of what is/isn't proved, or any figure |
 | `SEMANTICS.md` | the spec / trust root (`sem`, models, theorem statements) | when touching spec-level defs |
@@ -190,7 +190,7 @@ last-edge surgery (`nreaches_last`, cf. `nreaches_relation_rewrite`).
 
 No figures here, deliberately (house rule 3): live counts are in `FINAL_REVIEW.md`'s
 generated block, gated by `verify.sh` step 4e. This section states execution state only;
-ranking lives in the task tree (`task.py board`).
+ranking lives on the board (`context-engine task list`).
 
 **Closed.** The W1 → W4 staged widening and Phase 6 are done: T1, T2a, T2b, T3 and T6 hold
 over `ReachedBy` at the W4 scope, sorry-free and axiom-clean, with the Python side pinned by

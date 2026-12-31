@@ -3,15 +3,9 @@
 # renormalize every tracked file at once -- a whole-tree diff that hides real changes and
 # that nobody asked for. Only the paths that actually need a pin are listed.
 #
-# WHY tasks/ AND scripts/task.py NEED ONE (added 2026-08-23 with the task-tool trial):
-# task.py's canonical frontmatter writer emits '\n' unconditionally (io.open(..., newline=''))
-# and its contract is that round-tripping an untouched task file is BYTE-IDENTICAL --
-# tested. Under autocrlf the working copy would hold '\r\n', so the first write op on a
-# fresh clone would rewrite every line of the file it touched, turning a one-field edit
-# into a whole-file diff and destroying the review property the byte-identity test exists
-# to give. Pin the bytes instead of teaching the writer about platforms.
+# tasks/ is pinned because the record engine writes LF (see below); autocrlf would turn a
+# one-field write into a whole-file diff.
 tasks/**            text eol=lf
-scripts/task.py     text eol=lf
 
 # The record engine's files (context-engine, adopted 2026-11-03, context-engine CE-167). The engine
 # writes LF and lint compares its kit copies (the contract, the runbooks) with the engine's own byte

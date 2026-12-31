@@ -200,8 +200,6 @@ def test_the_off_switch_is_the_only_reason_the_reds_go_away(tmp_path: Path) -> N
     ("tests/test_handoff_lint_citations.py::test_the_live_tree_is_clean", True),
     ("tests/test_handoff_lint_citations.py::test_the_live_tree_is_clean[x]", True),
     ("tests/test_handoff_lint_citations.py::test_some_other", False),
-    ("tests/test_tasktool.py::test_shipped_config_is_measured_not_an_example", True),
-    ("tests/test_tasktool.py::test_anything_else", False),
     ("tests/test_tk301_engine_ref_pin.py", True),
 ])
 def test_reader_matching_is_by_node_id_or_module(nodeid: str, expected: bool) -> None:
