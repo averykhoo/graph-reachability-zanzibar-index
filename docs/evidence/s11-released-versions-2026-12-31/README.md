@@ -3,6 +3,19 @@
 FROZEN 2026-12-31. A record of one run; the plan is
 `docs/tk372-cut-over-plan-2026-12-27.md`, step S11. The raw logs are `logs/`.
 
+> **Added 2026-12-31, after an independent check (`verifier/report.md`):** all results held on its own re-runs.
+>
+> - When these logs were made, the script did not compare the stored tuples with the ones it had written, so a tuple
+>   lost during a write went unseen until step 4. The checker compared the counts in all four logs by hand: none
+>   was lost. `worker.py::write` now compares them and stops (seen to stop on two planted losses); both releases were
+>   run again on SQLite with it (`logs/rerun-*.out`).
+> - The checker also ran `sync=False` stores with `catch_up`, `expand` and `check_many` through upgrade and way back
+>   (`verifier/xw.py`): all equal to the oracle.
+> - Some relations of the Jira and Confluence schemas never answer ALLOW on this data, so only their DENY is
+>   compared: 10 in Jira (`project.role_users`, `project.browse_to_assignee` and `ticket.assignee_browse` among
+>   them), 3 in Confluence (`page.owner`, `blogpost.restricted_editor`, `space.perm_delete_restrictions`).
+>   `folder:*` is never asked about as an object.
+
 ## What ran
 
 - Old side: `zanzibar-index==0.1.3` and `==0.1.4`, installed from PyPI, one virtual environment

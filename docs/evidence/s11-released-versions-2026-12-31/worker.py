@@ -93,6 +93,8 @@ def write(seed, count):
                         store.add_tuple(*t)
                         have.add(t)
                         added += 1
+            if set(stored(session, sid)) != have:
+                sys.exit(f'{sid}: the stored tuples are not the ones written')
             print(f'    {sid}: +{added} -{removed}, {len(have)} stored, lag {store.lag()}')
 
 

@@ -1,0 +1,238 @@
+old release: zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+== 0. the old release makes and writes the database
+    [init] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    plain: created, 57 tuples of 105
+    nested: created, 61 tuples of 112
+    boolean: created, 73 tuples of 134
+    wildcards: created, 33 tuples of 83
+    jira: created, 77 tuples of 91
+    confluence-shaped: created, 52 tuples of 95
+    [write] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    plain: +40 -20, 77 stored, lag 0
+    nested: +31 -29, 63 stored, lag 0
+    boolean: +33 -27, 79 stored, lag 0
+    wildcards: +35 -25, 43 stored, lag 0
+    jira: +30 -30, 77 stored, lag 0
+    confluence-shaped: +34 -26, 60 stored, lag 0
+    [build-alt] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    build_index('plain', index_store_id='plain-alt')
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G0 old release: 7 indexes; index: 0 of 82818 answers differ from the oracle, 0 of them ALLOW; api: 0 of 82158 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G0 old release: graph index and Store equal the oracle, index at head
+  old release tables: 10 (zanzibar_delta_outbox, zanzibar_edge, zanzibar_index_cursor, zanzibar_node, zanzibar_relation_tuple, zanzibar_residue, zanzibar_residue_ref, zanzibar_schema_record, zanzibar_store, zanzibar_tuple_log)
+  tests/fga_schemas/confluence.fga under the old release: exit 1: zanzibar.schema.errors.CyclicDerivedDependency: derived relations form a dependency cycle: [('page', 'can_view')]. The graph index (and so Store) cannot evaluat
+== 1. upgrade by the CHANGELOG: create_all, build_index per store
+    [build] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    plain: open before build_index raises IndexNotBuilt
+    nested: open before build_index raises IndexNotBuilt
+    boolean: open before build_index raises IndexNotBuilt
+    wildcards: open before build_index raises IndexNotBuilt
+    jira: open before build_index raises IndexNotBuilt
+    confluence-shaped: open before build_index raises IndexNotBuilt
+    build_index('plain'): applied_log_id 413
+    build_index('nested'): applied_log_id 473
+    build_index('boolean'): applied_log_id 533
+    build_index('wildcards'): applied_log_id 593
+    build_index('jira'): applied_log_id 653
+    build_index('confluence-shaped'): applied_log_id 713
+    build_index('plain', index_store_id='plain-alt')
+  ok   1 after build: tuples, log, schemas: 3 tables, 1119 rows, unchanged row for row []
+  ok   1 after build: tables of the old release: 7 tables, 6343 rows, unchanged row for row []
+    [dump] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  G1 current code after upgrade: 7 indexes; index: 0 of 82818 answers differ from the oracle, 0 of them ALLOW; api: 0 of 82158 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G1 current code after upgrade: graph index and Store equal the oracle, index at head
+  ok   G0 = G1, old release against current code: identical tuples and grids (7 indexes) []
+  ok   1 reads through the current code: all tables: 22 tables, 9777 rows, unchanged row for row []
+== 4. state of the upgraded index against a fresh database with the same tuples
+    [state] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    [load] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    [state] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  ok   4 upgraded (build_index) = fresh, written one by one: stored state equal ({'nodes': 694, 'pairs': 1711, 'residues': 72, 'names': 113}), audit clean [] {}
+    [state] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  ok   4 upgraded (build_index) = fresh, built in bulk: stored state equal ({'nodes': 694, 'pairs': 1711, 'residues': 72, 'names': 113}), audit clean [] {}
+== 5b. sabotage: planted damage in the new tables must be seen
+    [plant] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    planted (pair): ('user', 'u0', '...') -> ('doc', 'd0', 'editor')
+  planted (pair): 1 indexes; index: 3 of 660 answers differ from the oracle, 0 of them ALLOW; api: 3 of 660 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+      stores with a difference: ['plain']
+      plain index.check: 1 of 220 differ (0 of them ALLOW)
+        check: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+      plain index.lookup: 1 of 220 differ (0 of them ALLOW)
+        lookup: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+      plain index.reverse: 1 of 220 differ (0 of them ALLOW)
+        reverse: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+      plain api.check: 1 of 220 differ (0 of them ALLOW)
+        check: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+  planted (pair) state: differs in [('plain', 'audit', 1), ('plain', 'pairs', 1)]; audit {'plain': 'InvariantViolation: pair sets: path count of (3 (user:u0#...) -> 17 (doc:d0#editor)) is 0, the direct edges give 2'}
+  ok   planted (pair): the grid comparison goes red
+  ok   planted (pair): the audit goes red
+  ok   planted (pair): the state comparison goes red
+    [plant] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    planted (row): ('user', 'u0', '...') -> ('doc', 'd0', 'editor')
+  planted (row): 1 indexes; index: 7 of 660 answers differ from the oracle, 0 of them ALLOW; api: 7 of 660 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+      stores with a difference: ['plain']
+      plain index.reverse: 7 of 220 differ (0 of them ALLOW)
+        reverse: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+        reverse: ('...', 'user', 'u1') editor doc:d0 got 0 oracle 1
+        reverse: ('...', 'user', 'u2') editor doc:d0 got 0 oracle 1
+      plain api.reverse: 7 of 220 differ (0 of them ALLOW)
+        reverse: ('...', 'user', 'u0') editor doc:d0 got 0 oracle 1
+        reverse: ('...', 'user', 'u1') editor doc:d0 got 0 oracle 1
+        reverse: ('...', 'user', 'u2') editor doc:d0 got 0 oracle 1
+  planted (row) state: differs in [('plain', 'audit', 1), ('plain', 'pairs', 7)]; audit {'plain': 'InvariantViolation: pair sets: the two directions disagree: (1 (user:u1#...) -> 17 (doc:d0#editor)) is in reach_out and not in reach_in'}
+  ok   planted (row): the grid comparison goes red
+  ok   planted (row): the audit goes red
+  ok   planted (one log row altered): the row comparison names ['zanzibar_tuple_log']
+== 2. writes through the current code (and a store first made after the upgrade)
+    [init] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    late-new: created, 57 tuples of 105
+    [write] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    plain: +34 -26, 85 stored, lag 0
+    nested: +29 -31, 61 stored, lag 0
+    boolean: +33 -27, 85 stored, lag 0
+    wildcards: +32 -28, 47 stored, lag 0
+    jira: +34 -26, 85 stored, lag 0
+    confluence-shaped: +36 -24, 72 stored, lag 0
+    late-new: +31 -29, 59 stored, lag 0
+    [dump] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  G2 current code after its writes: 7 indexes; index: 0 of 82818 answers differ from the oracle, 0 of them ALLOW; api: 0 of 82818 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G2 current code after its writes: graph index and Store equal the oracle, index at head
+  ok   2 tables of the old release: 7 tables, 6343 rows, unchanged row for row []
+  ok   2 writes through the current code: 713 log rows all kept unchanged (1190 now), surviving tuple rows unchanged (399 before, 494 now) [] []
+== 5a. sabotage: go back to the old release WITHOUT its catch-up
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G3 stale: old release, no rebuild_index: 6 indexes; index: 1254 of 82158 answers differ from the oracle, 426 of them ALLOW; api: 1254 of 82158 answers differ from the oracle, 426 of them ALLOW; log rows the indexes lack: 360; Store.check calls served by the set engine: 0
+      stores with a difference: ['boolean', 'confluence-shaped', 'jira', 'nested', 'plain', 'wildcards']
+      plain index.check: 18 of 220 differ (6 of them ALLOW)
+        check: ('...', 'user', 'u0') owner doc:d3 got 0 oracle 1
+        check: ('...', 'user', 'u1') owner doc:d1 got 0 oracle 1
+        check: ('...', 'user', 'u1') owner doc:d2 got 1 oracle 0
+      plain index.lookup: 18 of 220 differ (6 of them ALLOW)
+        lookup: ('...', 'user', 'u0') owner doc:d3 got 0 oracle 1
+        lookup: ('...', 'user', 'u1') owner doc:d1 got 0 oracle 1
+        lookup: ('...', 'user', 'u1') owner doc:d2 got 1 oracle 0
+      plain index.reverse: 18 of 220 differ (6 of them ALLOW)
+        reverse: ('member', 'group', 'g1') editor doc:d0 got 0 oracle 1
+        reverse: ('member', 'group', 'g0') editor doc:d1 got 0 oracle 1
+        reverse: ('member', 'group', 'g1') editor doc:d2 got 0 oracle 1
+      plain api.check: 18 of 220 differ (6 of them ALLOW)
+        check: ('...', 'user', 'u0') owner doc:d3 got 0 oracle 1
+        check: ('...', 'user', 'u1') owner doc:d1 got 0 oracle 1
+        check: ('...', 'user', 'u1') owner doc:d2 got 1 oracle 0
+  ok   5a skipping the old catch-up: the old graph index differs from the oracle
+  ok   5a 0.1.3: its Store serves the stale answers
+== 2. back to the old release, documented: rebuild_index (build_index for late-new)
+    [rebuild] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    rebuild_index('plain')
+    rebuild_index('nested')
+    rebuild_index('boolean')
+    rebuild_index('wildcards')
+    rebuild_index('jira')
+    rebuild_index('confluence-shaped')
+    build_index('late-new')
+  ok   2 index under its own id, not rebuilt by name: 54 answers differ
+    [rebuild] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    rebuild_index('plain', index_store_id='plain-alt')
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G3 old release after its rebuild: 8 indexes; index: 0 of 83478 answers differ from the oracle, 0 of them ALLOW; api: 0 of 82818 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G3 old release after its rebuild: graph index and Store equal the oracle, index at head
+    [init] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    late-old: created, 73 tuples of 134
+    [write] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    plain: +31 -29, 87 stored, lag 0
+    nested: +37 -23, 75 stored, lag 0
+    boolean: +45 -15, 115 stored, lag 0
+    wildcards: +33 -27, 53 stored, lag 0
+    jira: +32 -27, 90 stored, lag 0
+    confluence-shaped: +39 -21, 90 stored, lag 0
+    late-new: +37 -23, 73 stored, lag 0
+    late-old: +38 -22, 89 stored, lag 0
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G4 old release after its writes: 8 indexes; index: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; api: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G4 old release after its writes: graph index and Store equal the oracle, index at head
+  ok   2 writes through the old release: 1190 log rows all kept unchanged (1742 now), surviving tuple rows unchanged (494 before, 672 now) [] []
+== 2. the current code again, first without a rebuild (not the documented way)
+    [dump] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  G5 stale: current code, no rebuild_index: 7 indexes; index: 885 of 82818 answers differ from the oracle, 210 of them ALLOW; api: 0 of 27606 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 419; Store.check calls served by the set engine: 28258; lookups refused: ['LookupNotFresh'] on 7 stores
+      stores with a difference: ['boolean', 'confluence-shaped', 'jira', 'late-new', 'nested', 'plain', 'wildcards']
+      plain index.check: 9 of 220 differ (3 of them ALLOW)
+        check: ('...', 'user', 'u0') owner doc:d1 got 0 oracle 1
+        check: ('...', 'user', 'u0') owner doc:d2 got 1 oracle 0
+        check: ('...', 'user', 'u1') owner doc:d2 got 0 oracle 1
+      plain index.lookup: 9 of 220 differ (3 of them ALLOW)
+        lookup: ('...', 'user', 'u0') owner doc:d1 got 0 oracle 1
+        lookup: ('...', 'user', 'u0') owner doc:d2 got 1 oracle 0
+        lookup: ('...', 'user', 'u1') owner doc:d2 got 0 oracle 1
+      plain index.reverse: 9 of 220 differ (3 of them ALLOW)
+        reverse: ('member', 'group', 'g2') editor doc:d2 got 0 oracle 1
+        reverse: ('member', 'group', 'g2') editor doc:d4 got 0 oracle 1
+        reverse: ('...', 'user', 'u0') owner doc:d1 got 0 oracle 1
+      nested index.check: 36 of 480 differ (3 of them ALLOW)
+        check: ('...', 'folder', 'f0') parent folder:f2 got 0 oracle 1
+        check: ('...', 'folder', 'f1') parent folder:f2 got 0 oracle 1
+        check: ('...', 'folder', 'f2') parent doc:d3 got 0 oracle 1
+  ok   5 current code without rebuild_index: the index is seen to be stale
+  ok   5 current code without rebuild_index: Store still answers like the oracle (set engine; lookups refused)
+== 2. the current code again, documented: rebuild_index (build_index for late-old)
+    [rebuild] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    rebuild_index('plain')
+    rebuild_index('nested')
+    rebuild_index('boolean')
+    rebuild_index('wildcards')
+    rebuild_index('jira')
+    rebuild_index('confluence-shaped')
+    rebuild_index('late-new')
+    build_index('late-old')
+    rebuild_index('plain', index_store_id='plain-alt')
+    [dump] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  G5 current code after its rebuild: 9 indexes; index: 0 of 85032 answers differ from the oracle, 0 of them ALLOW; api: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G5 current code after its rebuild: graph index and Store equal the oracle, index at head
+  ok   2 rebuild by the current code: tuples, log, schemas: 3 tables, 2423 rows, unchanged row for row []
+  ok   2 rebuild by the current code: tables of the old release: 7 tables, 11736 rows, unchanged row for row []
+== 3. write through the current code, then drop every new table
+    [write] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    plain: +21 -39, 69 stored, lag 0
+    nested: +36 -24, 87 stored, lag 0
+    boolean: +35 -25, 125 stored, lag 0
+    wildcards: +31 -29, 55 stored, lag 0
+    jira: +25 -24, 91 stored, lag 0
+    confluence-shaped: +30 -26, 94 stored, lag 0
+    late-new: +31 -29, 75 stored, lag 0
+    late-old: +30 -30, 89 stored, lag 0
+    [dump] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+  G5w current code after more writes: 8 indexes; index: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; api: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G5w current code after more writes: graph index and Store equal the oracle, index at head
+  ok   3 writes through the current code: 1742 log rows all kept unchanged (2207 now), surviving tuple rows unchanged (672 before, 685 now) [] []
+    [drop] zanzibar 0.1.4 /tmp/claude-0/s/568974596689/scratchpad/wt/s11/src/zanzibar/__init__.py
+    dropped 12 tables; tables ending in _v2 left: []
+  ok   3 dropped: 12 new tables gone
+  ok   3 drop: tuples, log, schemas: 3 tables, 2901 rows, unchanged row for row []
+  ok   3 drop: tables of the old release: 7 tables, 11736 rows, unchanged row for row []
+    [rebuild] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    rebuild_index('plain')
+    rebuild_index('nested')
+    rebuild_index('boolean')
+    rebuild_index('wildcards')
+    rebuild_index('jira')
+    rebuild_index('confluence-shaped')
+    rebuild_index('late-new')
+    rebuild_index('late-old')
+    rebuild_index('plain', index_store_id='plain-alt')
+  ok   3 old rebuild_index after the drop: tuples, log, schemas: 3 tables, 2901 rows, unchanged row for row []
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G6 old release after the drop and its rebuild: 9 indexes; index: 0 of 85032 answers differ from the oracle, 0 of them ALLOW; api: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G6 old release after the drop and its rebuild: graph index and Store equal the oracle, index at head
+    [write] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+    plain: +34 -26, 77 stored, lag 0
+    nested: +41 -19, 109 stored, lag 0
+    boolean: +32 -28, 129 stored, lag 0
+    wildcards: +30 -30, 55 stored, lag 0
+    jira: +21 -23, 89 stored, lag 0
+    confluence-shaped: +27 -33, 88 stored, lag 0
+    late-new: +41 -19, 97 stored, lag 0
+    late-old: +32 -28, 93 stored, lag 0
+    [dump] zanzibar 0.1.3 /tmp/claude-0/s/568974596689/scratchpad/vs11-yAAq/v013/lib/python3.13/site-packages/zanzibar/__init__.py
+  G7 old release writing after the drop: 8 indexes; index: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; api: 0 of 84372 answers differ from the oracle, 0 of them ALLOW; log rows the indexes lack: 0; Store.check calls served by the set engine: 0
+  ok   G7 old release writing after the drop: graph index and Store equal the oracle, index at head
+  ok   3 writes through the old release after the drop: 2207 log rows all kept unchanged (2671 now), surviving tuple rows unchanged (685 before, 737 now) [] []
+== done in 591s; expectations that failed: 0
