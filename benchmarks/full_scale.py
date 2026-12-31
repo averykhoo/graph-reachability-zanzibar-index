@@ -79,6 +79,8 @@ GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group
 READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', 'what can X see, names of the bitmap', *GROUP_ACTIONS)
 #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
 LOOKUPS = ('expand', 'who can see Y', 'what can X see', *NAMED, 'what can X see, group', 'what can X see, group, can_view')
+#: The Confluence world alone is asked this one, so it is in none of the lists above; asked once when slow.
+ORGANIZATION = 'what can an organization see'
 #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
 TIMED_LOOK = 0.05
 #: ``--build-cap`` when it is not given: the graph index's build, and everything else.
@@ -509,6 +511,15 @@ class Engine:
         gc.collect()
         self.store = self.open()
 
+    def organization_sees(self, name: str):
+        """What can every member of an organization see, as one group: ``lookup`` of ``organization:<name>#member``,
+        of every type and relation."""
+        from zanzibar import ExpandResult
+        res = self.store.lookup('member', 'organization', name)
+        got = ExpandResult(keys=frozenset(self.store.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(self.store.excluded_keys(res)))
+        self.session.rollback()
+        return got
+
     def who_can(self, relation: str, o_type: str, name: str, ids=None):
         got = self.store.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids)
         self.session.rollback()
@@ -575,6 +586,12 @@ class SetSide(Engine):
         keep = lambda keys: frozenset(k for k in keys if (k[0], k[2]) == (obj, relation))  # noqa: E731
         return ExpandResult(keys=keep(engine.result_keys(res)), markers=frozenset(m for m in res.markers if m == (obj, relation)),
                             excluded_keys=keep(engine.excluded_keys(res)))
+
+    def organization_sees(self, name):
+        from zanzibar import ExpandResult
+        engine = self.store.engine
+        res = engine.lookup('member', 'organization', name)
+        return ExpandResult(keys=frozenset(engine.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(engine.excluded_keys(res)))
 
     def who_can(self, relation, o_type, name, ids=None):
         return self.store.engine.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids or own_ids())
@@ -1017,7 +1034,7 @@ class Stage:
         # A call over ``--slow-s`` makes its class slow: a lookup is then asked once, a check twice. Not the
         # process's very first call, which builds what later calls use.
         over = self.a.slow_s
-        most = 1 if op.startswith(LOOKUPS) else 2
+        most = 1 if op.startswith((*LOOKUPS, ORGANIZATION)) else 2
         enough = f"a call took over {over:g} s, so {'one is' if most == 1 else 'two are'} made at most"
         peaks: list = []                        # (name, size, figures) of the calls of ``memory``
         of = group or (lambda q: '')
@@ -1271,6 +1288,10 @@ class Stage:
                 if numbers is not None or self.side is SetSide:
                     kept[q[1]] = got
                 return got
+            if getattr(a, 'world', None) == 'confluence':   # one group as the subject: everybody licensed
+                self.ask(ORGANIZATION, [('organization', 'org1')], lambda q: e.organization_sees(q[1]), expand_answer,
+                         lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=who)
+                keep()
             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'), group=sampled)
             keep()
