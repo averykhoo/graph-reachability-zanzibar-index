@@ -335,3 +335,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** an optional debug level and an unusual listener
 - **control:** individual: CHANGELOG 0.1.4 names it and lock_timeout
 - **from:** TK-394, session 2026-12-26a
+
+## RISK-48: A cache added later and invalidated from the in-memory changes would serve a stale ALLOW on schemas without and / but not, which feed no changes
+
+- **affects:** graph index lookups
+- **why not eliminated:** the changes are kept only for stores with derived relations (cascade_hears)
+- **control:** collective: no such cache exists; read this before adding one
+- **from:** TK-335, session 2026-12-26a
