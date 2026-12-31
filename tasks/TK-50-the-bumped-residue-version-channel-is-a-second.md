@@ -17,6 +17,7 @@ created: 2026-08-21
 taskpy_created: 2026-08-21b
 taskpy_moved: '2026-09-10'
 taskpy_updated: '2026-09-10'
+updated: 2026-12-26a
 ---
 
 `formal/CORRESPONDENCE.md:436-452` records a second dirty-key source with no Lean model: `self._bumped`, appended by `src/zanzibar/graphindex/processor.py::DeltaProcessor._store_residue` on every residue write and drained into a fan-out. The consequence is stated plainly at `:352` and in §7: **T5 (`runCascade2_no_abort` / `cascade2_drains`) is a claim about a STRICTLY WEAKER abort condition than the one Python ships**, because Python's abort fires iff the outbox is empty AND the pending `_bumped` fan-out is empty. So T5 does not entail *"Python's abort is dead code"*, which is how it is easy to read it.
@@ -53,3 +54,4 @@ The prior sweep called this ALREADY_CARRIED and the adversarial pass OVERTURNED 
 I then had to correct the REFUTER too, which is why this is a first-hand write and not a transcription. Its revised draft said A10 "would propagate granularity through the residue-bump fan-out", i.e. that A10 touches the `_bumped` channel directly. That is NOT what the audit says. `docs/perf-round6-audit-2026-08.md:857-862` says A10's sketch names the sec 5.2 invalidation rule and routes computed dependents onto `::DeltaProcessor._reconcile_subject`, a DIFFERENT sec 7 gap with no Lean counterpart -- so A10 makes an already-logged modelling gap the cascade default. That weaker, accurate claim is what landed.
 
 Verified first-hand: :857 carries "the only one of the sixteen filed `algorithm change: yes`" verbatim, and `grep -r 'A10' formal/` returns ZERO matches, so the "no file under formal/ names A10" clause is true as written.
+- 2026-12-26a (claude-code/cloud): Read "no outbox row" as "no change in memory" since the log went (DEC-50); the gap itself stands.
