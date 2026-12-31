@@ -8,6 +8,21 @@ FROZEN 2026-12-31. A rehearsal at scale 0.01 on a shared 4-core machine: its tim
 decompressed CRC and length equal the trailer). Sources: `/var/tmp/m2/*.jsonl`, and for `jira.jsonl.gz` a copy in the
 session scratchpad. `/var/tmp/m2` need not be kept for them.
 
+**Added 2026-12-31, after an independent check of the tools: use `start.sh` and `check.sh` here, not the commands
+below.** The check found no way for a wrong answer to pass, but three for an incomplete run to look complete:
+
+* the start command below loses the runner's exit code, and a resume with `>` erases the log;
+* a cut write that only the Detail tables show ("one new issue", "a page is restricted") passes the exit codes and the
+  grep below;
+* `--list` exits 0 for a cell that a time limit ended (`exit 3` on its line).
+
+```bash
+bash docs/evidence/final-run-rehearsal-2026-12-31/start.sh /root/.venvs/zanzibar/bin/python /var/tmp/final
+bash docs/evidence/final-run-rehearsal-2026-12-31/check.sh /root/.venvs/zanzibar/bin/python /var/tmp/final
+```
+
+"slow: n=1, stopped early" in the summary means that a call over 2 s was not repeated, not that it was cut.
+
 ## Verdict
 
 GO, from a checkout that nobody edits during the run, detached from the shell, on a machine with no other heavy work,
