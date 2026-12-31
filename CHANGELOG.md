@@ -119,6 +119,8 @@ them.
 
 Stop the new processes, install the old version, and run `rebuild_index` for each store
 (`build_index` for a store first built after the upgrade) before any old process serves a read.
+An index kept under its own id needs its own call, with `index_store_id=` as in step 3 of
+"Upgrading", here and when you upgrade again.
 **Without that, an old version can allow a grant that was revoked since the upgrade.** Rebuild a
 bitmap view if you use one, and throw away copies made from the delta outbox: it was not written meanwhile. To upgrade again
 after going back, run `rebuild_index` for each store before serving (`build_index` for a store first

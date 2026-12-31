@@ -36,6 +36,7 @@ lists the cases.
 To go back, install the old version and run {py:func}`zanzibar.store.rebuild_index` for each store
 before any old process serves, or a revoked grant can stay allowed. To upgrade again after that,
 run `rebuild_index` for each store first (`build_index` for a store first built after going back).
+An index kept under its own id needs its own call each time, with `index_store_id=`.
 Once you will not go back, you
 may drop the old tables by hand: the
 [CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
