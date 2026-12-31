@@ -430,7 +430,7 @@ src/zanzibar/graphindex/overlay.py::Overlay.nodes_of	py:function	c562feefcf4ae4e
 src/zanzibar/graphindex/overlay.py::Overlay.read_block	py:function	106420d575b9b1c9
 src/zanzibar/graphindex/overlay.py::Overlay.read_into	py:function	6229ffe46089064c
 src/zanzibar/graphindex/overlay.py::Overlay.send	py:function	61880a273d6ac3d8
-src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	e17b06a2f9c3138a
+src/zanzibar/graphindex/overlay.py::PAIRS_IN_MEMORY	py:assign	c1a04135c7418b6d
 src/zanzibar/graphindex/overlay.py::UndeclaredRead	py:class-shell	e1827ce49b6ab746
 src/zanzibar/graphindex/overlay.py::_before_commit	py:function	9b63c981d53e4bd4
 src/zanzibar/graphindex/overlay.py::_before_statement	py:function	2d5f7d34cfab02d9

@@ -440,7 +440,7 @@ that only a `BitmapStore` wrote has no index yet: `build_index`). A rebuild does
   - Rows of `zanzibar_node`, `zanzibar_edge` and `zanzibar_residue` are written without going through the session's flush, so your own
     `before_flush` / `after_flush` listeners do not see them. A statement you run on the same `Session` while a write is under way finds the
     rows; one on the raw `Connection` may not.
-  - A write holds at most about 50,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
+  - A write holds at most about 200,000 changed index rows in memory, and four times that many it has read; a larger one is sent in parts.
   - If a write to the index is cut off half way (a database error, Ctrl-C), a commit on that session raises `InterruptedWrite` until you
     roll back. This now also holds for `WildcardIndex`, `ReachabilityIndex` and `DeltaProcessor` used without a `Store`.
   - The new `UndeclaredRead` (an `InvariantViolation`, exported from `zanzibar`) says that the library missed a row while it worked out a
