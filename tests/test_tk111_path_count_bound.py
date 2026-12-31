@@ -28,7 +28,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 import zanzibar.graphindex.core as core
 from zanzibar.store import Store
 from zanzibar.graphindex import InvariantViolation, ReachabilityIndex
-from zanzibar.graphindex.models import DeltaOutbox, Node, IndexStore
+from zanzibar.graphindex.models import Node, IndexStore
 from zanzibar.graphindex.pairstore import iter_pairs
 from tests import oracle as O
 from tests.test_tk111_stall_aware_freshness import DIAMOND, _diamond_writes
@@ -130,8 +130,7 @@ def _raw_store():
 
 def _counts(session):
     return (sum(1 for _ in iter_pairs(session, 's')),
-            *(session.exec(select(func.count()).select_from(m)).one()
-              for m in (Node, DeltaOutbox)))
+            session.exec(select(func.count()).select_from(Node)).one())
 
 
 def test_direct_edge_row_alone_is_checked(monkeypatch):
@@ -147,7 +146,7 @@ def test_direct_edge_row_alone_is_checked(monkeypatch):
     with pytest.raises(PathCountExceeded) as ei:
         idx.add_edge('p', 't', 'a', 'p', 't', 'b')
     assert ' 2 distinct derivation paths' in str(ei.value)
-    # refused BEFORE the first mutation: nothing written, not even outbox rows
+    # refused BEFORE the first mutation: nothing written, nothing at all
     assert _counts(session) == before
     session.close()
 

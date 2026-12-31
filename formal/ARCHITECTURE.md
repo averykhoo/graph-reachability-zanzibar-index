@@ -97,7 +97,7 @@ It stores raw tuples and computes memberships on demand with set algebra — the
 ### 3.2 The operational graph-index model (`GraphIndex/`, `FullScope.lean`)
 
 A concrete state machine `GraphState` (nodes / path-counted closure edges / residues /
-outbox / watermark, `State.lean`) with reads via `GraphModel.check` (route by
+outbox / watermark, `State.lean`; the code stores no outbox, its change list lives in memory) with reads via `GraphModel.check` (route by
 `isDerived`; ≤ 4 probes for untainted, edge-probe + `stars`∖`neg` / `upos` residue for
 derived). The model of `src/zanzibar/graphindex/`.
 
@@ -615,9 +615,9 @@ per-field argument or a Lean witness makes it so.
    compared at all**, and **P7** `Residue.version`, declared as a projection
    2026-07-27 after being dropped silently) would not fail it; each is pinned elsewhere
    and documented in `extractor.py`. One artifact sits outside the canonical form
-   entirely: the outbox rows/watermark (drained-ness is
-   gated as a boolean, not row equality) — pinned only by Python-internal I5/I10 + the
-   §8.3 verifier, never against Lean.
+   entirely: the changes told to the cascade (drained-ness is
+   gated as a boolean, not row equality) — pinned only by Python-internal I5 +
+   `check_changes_reported`, never against Lean.
 
    **How thin the gate actually is (ZT-P4-5) — the quantification is GENERATED, not
    restated here.** The projection ledger — of the raw pairs Python stores,

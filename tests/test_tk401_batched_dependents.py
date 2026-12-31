@@ -3,7 +3,7 @@ at once (``graphindex/processor.py::DeltaProcessor._scc_wake``).
 
 A reader that is missed is a stale ALLOW. So, on random histories with stars, usersets, object
 wildcards, removals, blocks and several tuples in one write: each batched answer is the answer
-of a read of that key alone, straight from the database, and the rows and the outbox are those
+of a read of that key alone, straight from the database, and the rows and the reported changes are those
 of the solve that asked key by key.
 
 Sabotage (on SQLite, one line of the shipped code each, this module then run):
@@ -34,6 +34,8 @@ from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.schema.errors import AdmissionRejected
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 PAGES, USERS = [f'p{i}' for i in range(5)], [f'u{i}' for i in range(3)]
 #: ``group:*`` may be written as an object here (no other relation of these schemas allows it)
@@ -101,7 +103,7 @@ def _key_by_key(self, m, sid, changed, waiting):
 
 
 def _state(w):
-    got = w.rows(), w.outbox()
+    got = w.rows(), w.reported()
     w.session.rollback()
     return got
 

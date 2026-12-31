@@ -13,12 +13,14 @@ from tests import cascade_world as cw
 from tests import test_lookup_oracle as surfaces
 from tests import test_tk349_ordered_solve as worlds
 from tests import test_tk383_levels as levels
-from tests import test_tk383_outbox_chunks as ch
+from tests import test_tk383_change_chunks as ch
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import overlay
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_schema_ast
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 #: ``folder:*`` and ``group:*`` grants, read by the recursive relation through usersets (an
 #: object wildcard may not flow into a derived relation any other way)

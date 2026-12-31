@@ -183,7 +183,7 @@ def _histories(engine, record):
                     try:
                         store.widx.remove_node(raw[0], raw[1], raw[2])
                         if store.proc is not None:
-                            store.proc.run_cascade(0)
+                            store.proc.run_cascade()
                         session.commit()
                     except AdmissionRejected:            # a schema that rewrites the tuple
                         session.rollback()

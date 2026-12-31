@@ -1,11 +1,12 @@
 """
 Tests for v4-specific features that don't exist in v3:
-- PermissionDelta return values from add_edge / remove_edge
+- The changes add_edge / remove_edge report (tests/changes.py)
 - Multi-store isolation
 - lookup_reachable / lookup_reverse
 - remove_node
 """
 import pytest
+from tests.changes import recorded_changes
 from sqlmodel import SQLModel, Session, create_engine
 
 
@@ -33,19 +34,17 @@ def v4_env():
 
 
 # ---------------------------------------------------------------------------
-# PermissionDelta tests -- deltas are outbox rows now (boolean spec §4); each op's
-# flips are drained from the cursor watermark taken just before it.
+# The changes each op makes (boolean spec §4), as the cascade's memory is told them.
 # ---------------------------------------------------------------------------
 
 def _drained(session, store_id, op):
-    from zanzibar.graphindex.outbox import drain_deltas, outbox_watermark
-    wm = outbox_watermark(session, store_id)
-    op()
-    session.commit()
-    return drain_deltas(session, store_id, wm)
+    with recorded_changes() as made:
+        op()
+        session.commit()
+        return made.of(store_id)
 
 
-class TestPermissionDeltas:
+class TestReportedChanges:
     def test_add_edge_emits_added_delta(self, v4_env):
         engine, session, idx = v4_env
         deltas = _drained(session, "test_store",

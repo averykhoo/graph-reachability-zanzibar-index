@@ -18,11 +18,6 @@ Step S7, the bitmap test alone (2026-12-28): the old cursor not asked,
 ``Failed: DID NOT RAISE GraphIndexOwnsWrites``; asked without the store id, ``GraphIndexOwnsWrites:
 store 'src' has a graph index ('a') ...``.
 
-Step S8, the two consumer tests on SQLite and PostgreSQL 16 (2026-12-28): the marker written
-without ``past``, or only where it was before, both fail on both databases; ``setval`` not run
-fails on PostgreSQL only; SQLite's explicit id dropped fails on SQLite only. Each ``Failed: DID
-NOT RAISE SnapshotRequired``.
-
 The how-to's statements (2026-12-28, SQLite): the old cursor's ``DELETE`` dropped from tables.md,
 ``assert 8 == 9``; with that count loosened too, ``GraphIndexOwnsWrites: store 'a' has ...``.
 """
@@ -39,9 +34,8 @@ from sqlmodel import Session, SQLModel
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.test_tk372_old_tables_stay import (DUMPS, OLD_INDEX, SCHEMA, TUPLES, answers,
                                               old_database, old_index_as_stored, old_names)
-from zanzibar import GraphIndexOwnsWrites, IndexNotBuilt, SnapshotRequired, TablesNotCreated
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
-from zanzibar.store import Store, build_index, rebuild_index
+from zanzibar import GraphIndexOwnsWrites, IndexNotBuilt, TablesNotCreated
+from zanzibar.store import Store, build_index
 from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
 from zanzibar.store.schema_io import open_graph_index
 
@@ -198,34 +192,6 @@ def test_a_bitmap_store_refuses_beside_an_old_index(tmp_path):
     engine.dispose()
 
 
-@pytest.mark.parametrize('bulk', [True, False])
-def test_a_consumer_of_the_old_outbox_is_told_to_take_a_snapshot(tmp_path, bulk):
-    """Step S8: a position taken from the 0.1.x outbox never reads as "nothing changed"."""
-    engine = old_database(tmp_path)
-    SQLModel.metadata.create_all(engine)
-    with engine.connect() as c:
-        heads = dict(c.execute(text(
-            'select store_id, max(id) from zanzibar_delta_outbox group by store_id')).all())
-    old_head = max(heads.values())
-    assert set(heads) >= {'a', 'b'} and old_head > 10, heads
-    for name in ('a', 'b'):
-        with Session(engine) as s:
-            build_index(s, name, bulk=bulk)
-        with Session(engine) as s:
-            for position in (heads[name], old_head):
-                with pytest.raises(SnapshotRequired):
-                    outbox_rows(s, name, position)
-    with Session(engine) as s:
-        at = outbox_watermark(s, 'a')
-        Store(s, 'a').add_tuple('user:zed', 'member', 'group:eng')
-        rows = outbox_rows(s, 'a', at)
-        assert rows and min(r.id for r in rows) > at > old_head
-    with Session(engine) as s:
-        rebuild_index(s, 'a', bulk=bulk)        # ids go on from where they are
-        assert outbox_watermark(s, 'a') > rows[-1].id
-    engine.dispose()
-
-
 def test_the_refusal_of_a_separate_index_id_names_its_source(tmp_path):
     """Followed as printed for the index id alone, the advice would build an empty index."""
     engine = old_database(tmp_path)
@@ -254,7 +220,7 @@ def test_the_give_up_statements_of_the_bitmap_how_to(tmp_path):
     first = how_to.split('for tables that only 0.1.x has')[1].split('```sql')[1].split('```')[0]
     statements = [x.strip() for x in first.split(';') if x.strip()] + statements
     # six of the block are for the tables of sets, which no 0.1.x database has: skipped below
-    assert len(statements) == 2 + 13, statements
+    assert len(statements) == 2 + 12, statements
     engine = old_database(tmp_path)
     SQLModel.metadata.create_all(engine)
     with Session(engine) as s:

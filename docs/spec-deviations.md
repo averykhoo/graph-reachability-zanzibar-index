@@ -29,6 +29,22 @@ count that went stale on the very next append; `grep -n '^## 20'` is the live li
 
 ---
 
+## 2026-12-30b — the change log is removed; the changes live in memory for one transaction (DEC-50)
+
+**What changed.** The boolean spec's outbox (§4) is not stored any more: no table, no readers, no retention, no
+build marker, and `DeltaProcessor.run_cascade` takes no argument. The changes of a transaction are what
+`src/zanzibar/graphindex/unheard.py` holds, and they are dropped when it ends. The §8.3 delta verifier, which
+checked outbox claims against a closure search, is `src/zanzibar/graphindex/invariants.py::check_changes_reported`:
+every net flip was reported, and the last report says what is stored. Invariant I10 (outbox row sanity) is gone
+with the rows.
+
+**The closure search is gone too (TK-405).** It ran only at the `full` and `fixpoint` tiers, after
+`check_invariants` in the same hook and on the same pairs, and could fail only where the audit's recount from the
+direct edges fails. Measured at `339ef32` over the 33 planted faults of `tests/test_tk371_self_checks.py`, at each
+tier with the search on and off: no verdict differs.
+
+**Supersedes** the entries below that speak of outbox rows, `SnapshotRequired` and `verify_outbox_deltas`.
+
 ## 2026-12-30 — the cascade hears what changed from memory, not from the outbox
 
 **What changed.** The boolean spec has the cascade read the outbox by keyset pagination from the

@@ -104,8 +104,8 @@ This documentation has four parts. Each answers a different kind of question.
   question, and how far its answers can be trusted.
 
 Before a first deploy, read [Use async mode and freshness tokens](how-to/async-tokens.md),
-[Turn on runtime checks in production](how-to/runtime-checks.md),
-[Prune the change outbox](how-to/prune-outbox.md) and [Handle errors](how-to/errors.md).
+[Turn on runtime checks in production](how-to/runtime-checks.md) and
+[Handle errors](how-to/errors.md).
 
 ## License
 

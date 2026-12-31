@@ -9,7 +9,7 @@ SABOTAGE (RUN 2026-12-24). Each edit was made in the script alone, this module r
 on SQLite and on PostgreSQL 16. P1, P2, P3 and P6 were red with the same output on PostgreSQL.
 
 - P1 changed ``neg`` / ``upos`` not noted: 2 failed, ``AssertionError: a is blocked on it``, ``assert {} == {'a': {'T3'}}``.
-- P1b changed ``stars`` not noted: 1 failed, ``an issue everyone sees: a residue, no outbox row for can_view``.
+- P1b changed ``stars`` not noted: 1 failed, ``an issue everyone sees: a residue, no change of reachability for can_view``.
 - P2 the name ``*`` treated as an ordinary one: 1 failed, the same line as P1b, ``assert {} == {'a': {'T3'},...``.
 - P3 the old residue read after the write: 2 failed, the same line as P1b.
 - P4 an id that names no node ignored: 1 failed, ``assert (0 == 5)``.
@@ -108,7 +108,7 @@ def _all(obj):
 BY_HAND = [
     ('an issue in P1, seen by a and by b through g', 'add', _in('T2', 'P1'), {'a': {'T2'}, 'b': {'T2'}}, {}),
     ('c joins g', 'add', _u('c', 'member', 'group:g'), {'c': {'T1', 'T2'}}, {'c': {'P1'}}),
-    ('an issue everyone sees: a residue, no outbox row for can_view', 'add', _in('T3', 'P2'), _all('T3'), {}),
+    ('an issue everyone sees: a residue, no change of reachability for can_view', 'add', _in('T3', 'P2'), _all('T3'), {}),
     ('a is blocked on it', 'add', _u('a', 'blocked', 'ticket:T3'), {'a': {'T3'}}, {}),
     ('z is blocked on an issue z cannot see: another relation of the ticket changes', 'add', _u('z', 'blocked', 'ticket:T1'), {}, {}),
     ('P3 opens to everyone; d saw it already and is dropped all the same', 'add', _u('*', 'viewer', 'project:P3'), {}, _all('P3')),

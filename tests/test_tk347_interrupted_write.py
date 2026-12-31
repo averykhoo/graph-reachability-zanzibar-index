@@ -70,7 +70,6 @@ from tests.oracle import Oracle, OracleTuple
 import zanzibar
 from zanzibar import InterruptedWrite, SetEngineStateLost
 from zanzibar._interrupt import MARK_KEY, Mark
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import AdmissionRejected, Entity, RelationalTriple
@@ -629,11 +628,10 @@ def _caller_owned(kind, session, store_id):
     if kind == 'run_cascade':
         widx, rules = open_graph_index(session, store_id)
         proc = DeltaProcessor(widx, rules.compiled)
-        mark = outbox_watermark(session, store_id)
         for d in rules.apply(RelationalTriple(Entity('user', 'zed'), 'viewer',
                                               Entity('doc', '9'), ...)):
             widx.add_tuple('...', 'user', 'zed', d.relation, 'doc', '9')
-        return lambda: proc.run_cascade(mark)
+        return lambda: proc.run_cascade()
     assert kind == 'advance_index'
     widx, rules = open_graph_index(session, store_id)
     cursor = ensure_cursor(session, store_id, store_id)
@@ -983,8 +981,9 @@ def test_an_uninterrupted_write_sends_the_same_sql(world, monkeypatch):
 # the same statement reads the cursor, so the row is not reloaded after the write's commit. Since
 # TK-372 step S9 the store keeps its pairs as sets, which take more statements (27 and 24 on rows).
 # One less on SQLite since TK-403: two nodes of one piece are inserted together, as PostgreSQL did.
-# One less on both since TK-404: the newest outbox id is no longer read before the cascade.
-STATEMENTS = {'sqlite': 46, 'postgresql': 44}
+# One less on both since TK-404: nothing is read before the cascade to mark where it starts.
+# One less again since the change log went: the grant's row is no longer inserted into it.
+STATEMENTS = {'sqlite': 45, 'postgresql': 43}
 
 
 def test_every_public_store_method_settles_first():

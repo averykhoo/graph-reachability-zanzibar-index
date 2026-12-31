@@ -54,12 +54,12 @@ def test_docstring_states_the_set_the_body_actually_runs():
     # (I14, crossing-middle completeness, joined 2026-08-09; its body-enforcement
     # proof lives in tests/test_i14_crossing_middles.py.)
     named = 0
-    for clause in ('I1-I7', 'I10', 'I13', 'I14'):
+    for clause in ('I1-I7', 'I13', 'I14'):
         assert clause in headline, f'{clause} runs in the body but is unnamed'
         named += 1
-    assert named == 4
+    assert named == 3
     # ...and nothing that runs somewhere else may be claimed here.
-    for absent in ('I9', 'I11', 'I12'):
+    for absent in ('I9', 'I10', 'I11', 'I12'):
         assert absent not in headline, f'{absent} does not run here but is claimed'
 
 
@@ -92,20 +92,18 @@ def test_body_enforces_i7_residue_version_monotonicity():
     rs = parse_openfga_schema(_SCHEMA, enable_boolean=True)
     session, widx = make_wildcard_index(rs.schema_info)
     from zanzibar.graphindex.processor import DeltaProcessor
-    from zanzibar.graphindex.outbox import outbox_watermark
     from zanzibar.schema import Entity, RelationalTriple
 
     proc = DeltaProcessor(widx, rs.compiled)
 
     def write(raw):
-        wm = outbox_watermark(session, 'test')
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]),
                                   Ellipsis if raw[0] == '...' else raw[0])
         for d in rs.apply(triple):
             widx.add_tuple('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                            d.subject.type, d.subject.name, d.relation,
                            d.object.type, d.object.name)
-        proc.run_cascade(wm)
+        proc.run_cascade()
         session.commit()
 
     write(('...', 'user', '*', 'editor', 'doc', 'd1'))    # star-covered positive arm
@@ -155,6 +153,9 @@ _SCHEMALESS_SITES = {
     ('tests/test_reg17_closure_fanout_cap.py',
      'test_node_removal_is_never_capped'):
         'raw ReachabilityIndex with a synthetic p/t shape and no compiled schema',
+    ('tests/test_changes_stream.py',
+     'test_a_missing_transitive_pair_is_refused'):
+        'raw ReachabilityIndex with no compiled schema',
 }
 
 _MIN_CALL_SITES = 40        # measured 2026-09-19f: 42 sites across 184 parsed files

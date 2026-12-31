@@ -40,7 +40,6 @@ from zanzibar import UndeclaredTypeOrRelation
 from zanzibar.bitmapengine.models import BmObj
 from zanzibar.schema import AdmissionRejected
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
 from tests.oracle import Oracle, OracleTuple
@@ -102,10 +101,9 @@ class GraphBackend:
 
     def apply(self, raw, op) -> bool:
         try:
-            wm = outbox_watermark(self.session, 'g')
             self._derived(raw, op)
             if self.proc is not None:
-                self.proc.run_cascade(wm)               # synchronous v1: same txn
+                self.proc.run_cascade()               # synchronous v1: same txn
             self.session.commit()
             return True
         except AdmissionRejected:

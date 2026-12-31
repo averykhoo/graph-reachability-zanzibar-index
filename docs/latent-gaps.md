@@ -164,19 +164,6 @@ such flake has been observed.
 
 **What would close it:** the same generous deadline on those waits, or a measured reason they cannot need it.
 
-### The paranoia recorder's "deleted first" order is unpinned
-
-**Filed by:** `TK-339` (closed); no open task.
-
-`src/zanzibar/graphindex/invariants.py::ParanoiaGuard._record_edge_flips` reads `sess.deleted` before `sess.new`,
-so that a row deleted and re-inserted in one flush counts as "was present". With the two swapped,
-`tests/test_tk339_paranoia_worklist.py` and `tests/test_outbox.py` still pass (other test files were not run
-against the swap). The report that found it is in `docs/evidence/tk339-verification-2026-12-23/`.
-
-**What would close it:** a test that deletes and re-inserts one pair in a single flush and goes red under the swap.
-
----
-
 ## Latent, but owned by another doc
 
 Listed so this file is a complete index of what is open, and pointed rather than restated

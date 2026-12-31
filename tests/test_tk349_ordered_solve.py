@@ -14,10 +14,12 @@ from collections import deque
 import pytest
 from sqlalchemy import event
 
+from tests.changes import SEEN
 from tests.cascade_world import World, bare, engine_for, record_scopes
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 
 class RegionSolve(DeltaProcessor):
@@ -178,7 +180,7 @@ def both_ways(w):
 
 
 def fuzz(engine, schema, seed, batches, n_pages=7, people=4, name=''):
-    """Two stores, one random history. Returns the batches accepted and how many outbox rows
+    """Two stores, one random history. Returns the batches accepted and how many changes
     the ordered and the region solve wrote."""
     rng = random.Random(f'{seed}/{n_pages}')
     pages, users = [f'p{i}' for i in range(n_pages)], [f'u{i}' for i in range(people)]
@@ -202,7 +204,7 @@ def fuzz(engine, schema, seed, batches, n_pages=7, people=4, name=''):
                 for t in rng.sample(pool, rng.randint(1, 3)):
                     ops.append(('remove' if t in now else 'add', t))
                     now ^= {t}
-            tops = [outbox_watermark(w.session, w.store_id) for w in (new, old)]
+            tops = [SEEN.mark() for w in (new, old)]
             outcome = []
             for w in (new, old):
                 try:
@@ -215,7 +217,7 @@ def fuzz(engine, schema, seed, batches, n_pages=7, people=4, name=''):
                 continue
             done += 1
             for i, w in enumerate((new, old)):
-                reported[i] += sum(w.outbox(tops[i]).values())
+                reported[i] += sum(w.reported(tops[i]).values())
             assert new.rows() == old.rows(), (seed, step, ops)
             stale, denied = new.diffs(people_ask + rng.sample(others_ask, 1))
             assert not stale and not denied, (seed, step, ops, stale[:3], denied[:3])
@@ -407,7 +409,7 @@ def test_a_relation_outside_hears_only_of_who_changed(tmp_path):
 
 
 def _move_cost(engine, below, name):
-    """Statements and outbox rows of one move that changes nobody's access: page ``m``, with
+    """Statements and reported changes of one move that changes nobody's access: page ``m``, with
     ``below`` pages under it in threes, goes from ``b`` to ``c``, both under ``a``.
     (``GATED``: under ``VIEW`` the viewers of ``c`` as a userset become a member of every page
     below, which is a change.)"""
@@ -417,7 +419,7 @@ def _move_cost(engine, below, name):
           *[('add', bare('*', 'ok', f'page:{p}')) for p in ('a', 'b', 'c', 'm', *pages)],
           *[('add', up(x, 'm' if i < 3 else pages[i // 3 - 1])) for i, x in enumerate(pages)])
     sent = []
-    top = outbox_watermark(w.session, name)
+    top = SEEN.mark()
     w.session.commit()
 
     def count(_conn, _cursor, sql, *_rest):
@@ -427,7 +429,7 @@ def _move_cost(engine, below, name):
         w.run(('remove', up('m', 'b')), ('add', up('m', 'c')))
     finally:
         event.remove(engine, 'before_cursor_execute', count)
-    rows = sum(w.outbox(top).values())
+    rows = sum(w.reported(top).values())
     assert w.diffs(grid(GATED, ('m', *pages), ('alice', 'bob'))[:40]) == ([], [])
     w.close()
     return len(sent), rows, [s for s in sent if 'count(' in s.lower() and 'zanzibar_node_v2' in s]
@@ -437,7 +439,7 @@ def test_a_move_costs_the_same_whatever_hangs_below_the_page(tmp_path):
     """The solve reads UP from the moved page and stops below it, because its audience did not
     change; and nothing counts the nodes of the store. Three breaks, literal:
 
-    * ``RegionSolve`` in place of the solve: ``assert 10 == 2`` (outbox rows, small tree);
+    * ``RegionSolve`` in place of the solve: ``assert 10 == 2`` (reported changes, small tree);
     * ``reconcile`` always says "changed": ``assert (79, 2, []) == (254, 2, [])``;
     * a node count before the solve, as until 2026-12-25: ``Left contains one more item: 'SELECT
       count(*) AS count_1 FROM zanzibar_node WHERE zanzibar_node.store_id = ?'``."""

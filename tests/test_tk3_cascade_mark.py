@@ -35,15 +35,15 @@ from pathlib import Path
 from types import EllipsisType
 
 import pytest
-from sqlmodel import Session, SQLModel, create_engine
+from sqlmodel import Session, SQLModel, create_engine, select
 
 import zanzibar
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex import (CascadeNotRun, DeltaProcessor, IndexStore,
                                  ReachabilityIndex, WildcardIndex)
 from zanzibar.graphindex import cascade_mark
 from zanzibar.graphindex.cascade_mark import _cascade_check_waived, owed_stores
 from zanzibar.graphindex.invariants import install_paranoia
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.schema import (AdmissionRejected, Entity, RelationalTriple,
                              parse_openfga_schema)
 from tests.wildcard_helpers import make_wildcard_index
@@ -99,9 +99,6 @@ class G:
         self.proc = (DeltaProcessor(self.widx, self.rs.compiled)
                      if self.rs.compiled is not None and self.rs.compiled.plans else None)
 
-    def wm(self) -> int:
-        return outbox_watermark(self.session, self.store_id)
-
     def write(self, user: str, relation: str, obj: str, op: str = 'add') -> None:
         """Route one raw tuple through RuleSet.apply onto the index; NO cascade."""
         s_type, rest = user.split(':')
@@ -115,10 +112,9 @@ class G:
                d.relation, d.object.type, d.object.name)
 
     def committed_write(self, user: str, relation: str, obj: str, op: str = 'add') -> None:
-        wm = self.wm()
         self.write(user, relation, obj, op)
         if self.proc is not None:
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
         self.session.commit()
 
     def check(self, user: str, relation: str, obj: str) -> bool:
@@ -198,7 +194,7 @@ def test_w6_the_message_names_the_store_and_both_remedies(g):
         g.session.commit()
     msg = str(ei.value)
     assert "'g'" in msg
-    assert 'run_cascade()' in msg and 'outbox_watermark' not in msg   # it reads no outbox
+    assert 'run_cascade()' in msg
     assert 'roll it back' in msg and 'zanzibar.Store' in msg
 
 
@@ -255,11 +251,10 @@ def test_n4b_released_savepoint_still_owes(g):
 def test_n4c_releasing_a_savepoint_is_not_refused_and_a_later_cascade_pays(g):
     """``before_commit`` also fires on a savepoint RELEASE; the cascade may legally come
     later in the root transaction, so the release must not be refused."""
-    wm = g.wm()
     sp = g.session.begin_nested()
     g.write('user:alice', 'viewer', 'doc:d1')
     sp.commit()                                         # must not raise
-    g.proc.run_cascade(wm)
+    g.proc.run_cascade()
     g.session.commit()
     assert g.check('user:alice', 'viewer', 'doc:d1')
 
@@ -321,10 +316,9 @@ def test_n7_two_stores_on_one_session_are_tracked_apart():
     a = G(store_id='a')
     b = G(store_id='b', session=a.session)
     try:
-        wm_b = b.wm()
         a.write('user:alice', 'viewer', 'doc:d1')
         b.write('user:alice', 'viewer', 'doc:d1')
-        b.proc.run_cascade(wm_b)          # pays b's debt only
+        b.proc.run_cascade()          # pays b's debt only
         with pytest.raises(CascadeNotRun) as ei:
             a.session.commit()
         assert ei.value.store_ids == ('a',)
@@ -338,9 +332,8 @@ def test_n7b_a_second_facade_on_the_same_store_pays_the_debt(g):
     WildcardIndex and cascading through a processor built on another is correct."""
     other = WildcardIndex(ReachabilityIndex(g.session, store_id='g'), g.rs.schema_info)
     other_proc = DeltaProcessor(other, g.rs.compiled)
-    wm = g.wm()
     g.write('user:alice', 'viewer', 'doc:d1')
-    other_proc.run_cascade(wm)
+    other_proc.run_cascade()
     g.session.commit()
     assert g.check('user:alice', 'viewer', 'doc:d1')
 
@@ -361,9 +354,8 @@ def test_n8_one_session_per_thread_marks_apart(tmp_path):
             with Session(engine) as sb:
                 widx = WildcardIndex(ReachabilityIndex(sb, store_id='g'), rs.schema_info)
                 proc = DeltaProcessor(widx, rs.compiled)
-                wm = outbox_watermark(sb, 'g')
                 widx.add_tuple('...', 'user', 'bob', 'banned', 'doc', 'd9')
-                proc.run_cascade(wm)
+                proc.run_cascade()
                 sb.commit()
                 a_owes.wait(10)
                 assert owed_stores(sb) == []
@@ -382,7 +374,7 @@ def test_n8_one_session_per_thread_marks_apart(tmp_path):
         deadline = time.monotonic() + 10
         while time.monotonic() < deadline:
             with Session(engine) as probe:
-                if outbox_watermark(probe, 'g') > 0:
+                if probe.exec(select(Node.id).where(Node.name == 'd9')).first() is not None:
                     break
             time.sleep(0.01)
         triple = RelationalTriple(Entity('user', 'alice'), 'viewer', Entity('doc', 'd1'), Ellipsis)
@@ -399,11 +391,10 @@ def test_n8_one_session_per_thread_marks_apart(tmp_path):
 
 
 def test_n9_after_a_refusal_cascade_and_commit_recover(g):
-    wm = g.wm()
     g.write('user:alice', 'viewer', 'doc:d1')
     with pytest.raises(CascadeNotRun):
         g.session.commit()
-    g.proc.run_cascade(wm)
+    g.proc.run_cascade()
     g.session.commit()
     assert g.check('user:alice', 'viewer', 'doc:d1')
     g.proc.audit_fixpoint()
@@ -452,14 +443,13 @@ def test_n11_the_processors_own_writes_owe_nothing(g):
 
 
 def test_n12_a_cascade_that_raises_leaves_the_mark(g, monkeypatch):
-    wm = g.wm()
     g.write('user:alice', 'viewer', 'doc:d1')
 
     def boom(_wm):
         raise RuntimeError('planted cascade failure')
     monkeypatch.setattr(g.proc, '_run_cascade', boom)
     with pytest.raises(RuntimeError, match='planted'):
-        g.proc.run_cascade(wm)
+        g.proc.run_cascade()
     with pytest.raises(CascadeNotRun):
         g.session.commit()
 
@@ -468,14 +458,13 @@ def test_n12b_a_fixpoint_tier_that_raises_leaves_the_mark(g, monkeypatch):
     """The clear sits AFTER ``_check_cascade_fixpoint``: a cascade whose fixpoint tier
     raised has not paid. (FIX stage 2026-10-22: moving the clear between _run_cascade
     and the fixpoint tier kept the whole file green -- reviewer sabotage R2.)"""
-    wm = g.wm()
     g.write('user:alice', 'viewer', 'doc:d1')
 
     def boom():
         raise RuntimeError('planted fixpoint-tier failure')
     monkeypatch.setattr(g.proc, '_check_cascade_fixpoint', boom)
     with pytest.raises(RuntimeError, match='planted'):
-        g.proc.run_cascade(wm)
+        g.proc.run_cascade()
     with pytest.raises(CascadeNotRun):
         g.session.commit()
 
@@ -487,9 +476,8 @@ def _stale_ban_setup(paranoia='full'):
     this state without a surviving cascade is a stale ALLOW (graph True, truth False)."""
     graph = G(paranoia=paranoia)
     graph.committed_write('user:alice', 'viewer', 'doc:d1')
-    wm = graph.wm()
     graph.write('user:alice', 'banned', 'doc:d1')
-    return graph, wm
+    return graph
 
 
 @pytest.mark.parametrize('paranoia', ['off', 'full'])
@@ -497,17 +485,17 @@ def test_w7_a_cascade_in_a_rolled_back_savepoint_does_not_pay(paranoia):
     """Hole 1 (reviewer probes P1 / p_holes.py::p1): the cascade's writes die with the
     savepoint, so its payment must too. Pre-fix: 'owed after sp rollback: []' and the
     commit went through with viewer=True although alice is banned."""
-    graph, wm = _stale_ban_setup(paranoia)
+    graph = _stale_ban_setup(paranoia)
     try:
         sp = graph.session.begin_nested()
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         assert not graph.check('user:alice', 'viewer', 'doc:d1')   # the cascade ran
         sp.rollback()
         assert graph.check('user:alice', 'viewer', 'doc:d1'), 'fixture not stale'
         assert owed_stores(graph.session) == ['g']
         with pytest.raises(CascadeNotRun):
             graph.session.commit()
-        graph.proc.run_cascade(wm)                       # the remedy, at the root
+        graph.proc.run_cascade()                       # the remedy, at the root
         graph.session.commit()
         assert not graph.check('user:alice', 'viewer', 'doc:d1')
     finally:
@@ -521,12 +509,11 @@ def test_w7b_sibling_savepoints_write_released_cascade_rolled_back(paranoia):
     graph = G(paranoia=paranoia)
     try:
         graph.committed_write('user:alice', 'viewer', 'doc:d1')
-        wm = graph.wm()
         a = graph.session.begin_nested()
         graph.write('user:alice', 'banned', 'doc:d1')
         a.commit()
         b = graph.session.begin_nested()
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         b.rollback()
         with pytest.raises(CascadeNotRun):
             graph.session.commit()
@@ -538,11 +525,11 @@ def test_w7b_sibling_savepoints_write_released_cascade_rolled_back(paranoia):
 def test_w7c_an_ancestor_savepoint_rollback_re_arms_an_inner_payment(paranoia):
     """Write at the root; cascade in an INNER savepoint that is released into an outer
     one; the OUTER rolls back -> the payment is undone with it. 'full' added by TK170."""
-    graph, wm = _stale_ban_setup(paranoia)
+    graph = _stale_ban_setup(paranoia)
     try:
         outer = graph.session.begin_nested()
         inner = graph.session.begin_nested()
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         inner.commit()
         assert owed_stores(graph.session) == []
         outer.rollback()
@@ -561,10 +548,10 @@ def test_n13_a_cascade_in_a_released_savepoint_pays(paranoia):
     fired ParanoiaGuard.after_commit, whose fresh Session shared the SingletonThreadPool
     connection and LOST the cascade's writes (viewer True after the release). Fixed in
     invariants.py::ParanoiaGuard.after_commit; pinned in tests/test_tk170_*."""
-    graph, wm = _stale_ban_setup(paranoia)
+    graph = _stale_ban_setup(paranoia)
     try:
         sp = graph.session.begin_nested()
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         sp.commit()
         assert owed_stores(graph.session) == []
         graph.session.commit()
@@ -575,10 +562,9 @@ def test_n13_a_cascade_in_a_released_savepoint_pays(paranoia):
 
 def test_n13b_write_and_cascade_in_one_rolled_back_savepoint_owe_nothing(g):
     """Control for W7: when the write is undone with the cascade, nothing is re-armed."""
-    wm = g.wm()
     sp = g.session.begin_nested()
     g.write('user:alice', 'viewer', 'doc:d1')
-    g.proc.run_cascade(wm)
+    g.proc.run_cascade()
     sp.rollback()
     assert owed_stores(g.session) == []
     g.session.commit()
@@ -589,7 +575,7 @@ def test_w8_a_leaf_write_with_the_processor_flag_on_still_owes():
     """Hole 2 (reviewer probes P2 / rev_tk3_p9.py): an open processor_writes window
     exempts only the processor's DERIVED-family output, never a leaf write. Pre-fix:
     'COMMITTED without cascade; viewer = False (expected True)'."""
-    graph, _wm = _stale_ban_setup('off')
+    graph = _stale_ban_setup('off')
     try:
         graph.session.rollback()
         graph.widx.processor_writes = True

@@ -84,7 +84,7 @@ def build_deep_graph(depth: int, chains: int):
     ruleset = parse_openfga_schema(DEEP_SCHEMA)
     # paranoia=False: benchmarks measure index maintenance, not the invariant
     # checker (wildcard_helpers/CLAUDE.md require this here -- paranoia runs the
-    # full I1-I13 sweep plus the per-pair outbox BFS around every commit)
+    # full I1-I13 sweep around every commit)
     session, widx = make_wildcard_index(ruleset.schema_info, store_id='deep',
                                         paranoia=False)
 

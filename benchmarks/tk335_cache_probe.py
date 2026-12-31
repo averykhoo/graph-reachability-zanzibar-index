@@ -143,7 +143,7 @@ class DropMeter:
         self.store = store
         self.idx, self.proc = store.widx.idx, store.proc
         self.reset()
-        real_flush, session = Overlay._send_flips, store.session
+        real_flush, session = Overlay._feed, store.session
 
         def flush(m):
             if m.session is session and m.store_id == self.idx.store_id:
@@ -154,7 +154,7 @@ class DropMeter:
                     self._note(self.edge, (a[1], a[2], a[0]), (b[1], b[0]), b[2])
                 self.hook_s += time.perf_counter() - t0
             real_flush(m)
-        Overlay._send_flips = flush
+        Overlay._feed = flush
         if self.proc is None:
             return
         assert self.proc.idx is self.idx

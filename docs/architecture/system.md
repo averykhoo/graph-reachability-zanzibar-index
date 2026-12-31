@@ -126,8 +126,7 @@ raise `IndexStalled`). The index stays unavailable until an operator acts:
 
 `rebuild_index` deletes the index store's nodes, edges, residues and residue refs, and
 runs the same build as `build_index`. It then moves the existing cursor row to the
-watermark and clears the stall, all in one transaction under the store lock. The outbox
-is kept, so its ids stay monotone. If anything fails, nothing changes: a rebuild whose
+watermark and clears the stall, all in one transaction under the store lock. If anything fails, nothing changes: a rebuild whose
 snapshot still overflows leaves the old index and its stall marker as they were. The
 rebuild is in place because a `Store` always reads the index under its own
 store id. Decision: `../tk121-stall-recovery-2026-10-04.md`.

@@ -12,7 +12,6 @@ from sqlmodel import select
 
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.models import Node, Residue
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.invariants import snapshot_rows
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
@@ -27,14 +26,13 @@ def build(schema, object_wc=frozenset()):
     def write(op, raw):
         """One synchronous v1 logical write: route the raw tuple, run the cascade,
         commit -- all one transaction."""
-        wm = outbox_watermark(session, 'test')
         sp = Ellipsis if raw[0] == '...' else raw[0]
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         fn = widx.add_tuple if op == 'add' else widx.remove_tuple
         for d in rs.apply(triple):
             fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-        proc.run_cascade(wm)
+        proc.run_cascade()
         session.commit()
 
     return session, widx, proc, write

@@ -1,5 +1,5 @@
 """A recursive component is solved in depth levels, the keys of one level evaluated together as
-blocks (TK-383, ``graphindex/processor.py::DeltaProcessor._solve_scc``): the rows and the outbox
+blocks (TK-383, ``graphindex/processor.py::DeltaProcessor._solve_scc``): the rows and the reported changes
 of the one-key-at-a-time solve (``tests/one_at_a_time.py``), the answers of ``tests/oracle.py``,
 and a count of keys read that grows with the keys and not with their square.
 """
@@ -12,7 +12,7 @@ import pytest
 
 from tests import cascade_world as cw
 from tests import test_tk349_ordered_solve as worlds
-from tests import test_tk383_outbox_chunks as ch
+from tests import test_tk383_change_chunks as ch
 from tests.cascade_world import World, bare
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.one_at_a_time import per_key_solve_scc
@@ -20,9 +20,10 @@ from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import blocks, overlay
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 
 def _wide(schema, pages, users, rng):
@@ -315,14 +316,14 @@ def _cut(monkeypatch, at, exc):
 def test_a_write_cut_inside_a_level_is_rolled_back_whole(monkeypatch, exc):
     grant = ('add', bare('a', 'entry', 'page:root'))
     with closing(_tree(cw._memory_engine(None), 'g')) as w:
-        before = w.rows(), w.outbox()
+        before = w.rows()
         w.session.rollback()
         with monkeypatch.context() as mp:
             calls = _cut(mp, 5, exc)                 # root, then 4 of the 6 of the level below
             with pytest.raises(type(exc)):
                 w.run(grant)
             assert len(calls) == 5
-        assert (w.rows(), w.outbox()) == before
+        assert w.rows() == before
         w.session.rollback()
         w.run(grant)
         assert w.diffs([('...', 'user', 'a', 'view', 'page', p)
@@ -331,7 +332,6 @@ def test_a_write_cut_inside_a_level_is_rolled_back_whole(monkeypatch, exc):
 
 def test_a_write_cut_inside_a_level_cannot_be_committed(monkeypatch):
     with closing(_tree(cw._memory_engine(None), 'g')) as w:
-        wm = outbox_watermark(w.session, 'g')
         for d in w.rs.apply(RelationalTriple(Entity('user', 'a'), 'entry', Entity('page', 'root'),
                                              Ellipsis)):
             w.widx.add_tuple('...', d.subject.type, d.subject.name, d.relation, d.object.type,
@@ -339,7 +339,7 @@ def test_a_write_cut_inside_a_level_cannot_be_committed(monkeypatch):
         with monkeypatch.context() as mp:
             _cut(mp, 3, RuntimeError('cut'))
             with pytest.raises(RuntimeError):
-                w.proc.run_cascade(wm)
+                w.proc.run_cascade()
         with pytest.raises(CascadeNotRun):
             w.session.commit()
         w.session.rollback()

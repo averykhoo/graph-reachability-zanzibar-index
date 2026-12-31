@@ -23,7 +23,7 @@ SABOTAGE (2026-12-08, claude-sonnet-5-5). Permanent tests: the world is built ho
 symbol is patched, and the scenario must fail with the named error. Each has a green control.
 
 * S4 ``DeltaProcessor._park_scc_keys`` -> parks EVERY recursive key and never consults
-  ``settled`` (the solved SCC's own outbox rows re-park it): the cascade must END in
+  ``settled`` (the solved SCC's own changes re-park it): the cascade must END in
   ``InvariantViolation``, not hang -- ``test_sabotage_resolving_a_settled_scc_ends_in_a_violation``.
   Observed: ``InvariantViolation: cascade solved recursive SCC 0 twice (its own keys were re-parked ...)`` (the loop's own
   bound; without it the same patch is an endless loop). Control:

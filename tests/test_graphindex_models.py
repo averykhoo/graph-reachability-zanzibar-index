@@ -1,12 +1,5 @@
 from sqlmodel import Session, create_engine, SQLModel
-from zanzibar.graphindex.models import IndexStore, Node, PermissionDelta
-
-def test_permission_delta_fields():
-    delta = PermissionDelta(store_id="s1", subject_id=1, object_id=2, action="ADDED")
-    assert delta.store_id == "s1"
-    assert delta.subject_id == 1
-    assert delta.object_id == 2
-    assert delta.action == "ADDED"
+from zanzibar.graphindex.models import IndexStore, Node
 
 def test_store_model():
     engine = create_engine('sqlite:///:memory:')

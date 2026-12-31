@@ -596,12 +596,11 @@ file). Extraction-confirmed list:
   edge-holders = ∅`, each userset-shaped and not star-covered.
 - **I7 residue-version monotonicity** — modulo the `version==1`
   lineage-restart escape hatch (SQLite rowid reuse).
-- **I10 outbox sanity**.
 
 I8 (stratification acyclic, compile-time) and **I9 (fixpoint audit)** live
 elsewhere: I9 is `processor.audit_fixpoint` (`processor.py::DeltaProcessor._reconcile`) and is
 **test-suite-only — NOT wired into per-commit paranoia** (`invariants.py::install_paranoia`
-run only `check_invariants` + `verify_outbox_deltas`). I11/I12 (read purity,
+run only `check_invariants` + `check_changes_reported`). I11/I12 (read purity,
 rejection cleanliness) are differential/harness-only. **This is the single most
 important cross-cutting fact for the proof (§9, §11-A1).**
 *(Corrected 2026-10-13, `TK3`: the whole-store `audit_fixpoint` is still test-only,
@@ -625,8 +624,8 @@ The tier table is the module docstring of `invariants.py`.)*
 - **`reconcile`** (full-object, `processor.py::DeltaProcessor._reconcile`): recompute `stars` (pinned star fold),
   `neg`, `upos` wholesale from committed lower-stratum state and diff — invalidation,
   not state transfer (`theory.md` §1.4). Returns True iff changed = the I9 signal.
-- **`run_cascade(watermark)`** (`processor.py::DeltaProcessor._run_cascade`): drain the outbox from the passed
-  watermark; frontier advances by `max(row.id)`; `rounds = len(strata)`; per round
+- **`run_cascade()`** (`processor.py::DeltaProcessor._run_cascade`): take the changes of the transaction
+  not yet heard (`unheard.py::drain`, in memory); each round takes what is new; `rounds = len(strata)`; per round
   process keys `sorted by (stratum, key)` so lower strata settle first; cross-stratum
   residue bumps deferred to next round via `_bumped`; on non-quiescence after the
   rounds, **raise `InvariantViolation`** (abort) — never silently continue
@@ -976,9 +975,9 @@ Each must be resolved or escalated before Phase 1 Lean. Proposed resolutions giv
   wanted. A skipped cascade makes the graph index silently disagree with the set
   engine, and the exported `WildcardIndex` API lets a caller skip it, so a mechanical
   refusal beats a documented convention. The intended shape is an O(1) per-transaction
-  check, outside the paranoia tiers. It is not a whole-store audit, and it is not an
-  "outbox head equals drained frontier" comparison: the cascade's own reconcile-time
-  GC emits outbox rows late (`tests/test_tk79_outbox_replica.py`), so that comparison
+  check, outside the paranoia tiers. It is not a whole-store audit, and it is not a
+  "no change after the last frontier" comparison: the cascade's own reconcile-time
+  GC makes changes late (`tests/test_tk79_changes_replica.py`), so that comparison
   is REASONED to misfire. The check is not built yet; `TK3` carries it. The
   never-SCHEDULED half of I9 (a production entry point for `audit_fixpoint`) is `TK85`.
 - **A2 — Provisional-False recursion vs stratum iteration.** The oracle uses

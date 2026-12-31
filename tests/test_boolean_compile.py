@@ -488,20 +488,17 @@ def test_facade_derived_family_exclusivity():
     with pytest.raises(ValueError, match='processor'):
         widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
 
-    from zanzibar.graphindex.outbox import drain_deltas, outbox_watermark
-    wm = outbox_watermark(session, 'test')
     widx.processor_writes = True
     widx.add_tuple('...', 'user', 'alice', 'viewer', 'doc', 'd1')
     widx.processor_writes = False
     session.commit()
-    assert drain_deltas(session, 'test', wm), 'processor-flagged derived write must land'
+    assert widx.check('...', 'user', 'alice', 'viewer', 'doc', 'd1'), 'processor-flagged write'
 
     # leaf-family writes stay open to the (rewritten) raw path; on a boolean schema the
     # commit then needs the same-transaction cascade (TK3 refuses it otherwise)
     from zanzibar.graphindex.processor import DeltaProcessor
-    wm = outbox_watermark(session, 'test')
     widx.add_tuple('...', 'user', 'alice', 'viewer.0', 'doc', 'd1')
-    DeltaProcessor(widx, rs.compiled).run_cascade(wm)
+    DeltaProcessor(widx, rs.compiled).run_cascade()
     session.commit()
     session.close()
 

@@ -1,5 +1,5 @@
 """The cascade evaluates the keys of a stratum as blocks (``graphindex/blocks.py``, TK-349
-part B): the same rows and outbox as one object at a time (``tests/one_at_a_time.py``), and
+part B): the same rows and changes as one object at a time (``tests/one_at_a_time.py``), and
 the answers of ``tests/oracle.py``.
 
 * the witness worlds of ``test_tk349_overlay.py``, a person at a time and an object at a time,
@@ -20,13 +20,15 @@ import pytest
 
 from tests import blocks_mutants, cascade_world as cw
 from tests import test_tk349_overlay as ov
+from tests.changes import SEEN
 from tests.cascade_world import World, engine_for
 from tests.one_at_a_time import OneAtATime
 from tests.test_matrix import AdmissionRejected
 from tests.test_tk349_set_evaluation import OPEN_GRID, TWO_OPEN_FOLDERS
 from zanzibar.graphindex import blocks, core, overlay
 from zanzibar.graphindex.core import PathCountExceeded
-from zanzibar.graphindex.outbox import outbox_watermark
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 SIDES = ('across', 'down')
 
@@ -229,7 +231,7 @@ SMALL = {
 
 def _small(name, monkeypatch, *, side, size, rule=None, rows=None):
     """What the last batch of world ``name`` shows: 'green', 'stale ALLOW', 'wrong deny',
-    'rows', 'outbox', or the name of the exception. ``rows``, a list, also takes whether the
+    'rows', 'reported', or the name of the exception. ``rows``, a list, also takes whether the
     rows differ, which a wrong answer would otherwise hide."""
     schema, batches, grid = SMALL[name]
     engine = cw._memory_engine(None)
@@ -239,7 +241,7 @@ def _small(name, monkeypatch, *, side, size, rule=None, rows=None):
         for step, ops in enumerate(batches):
             seen = []
             for w, is_new in ((new, True), (old, False)):
-                last = outbox_watermark(w.session, w.store_id)
+                last = SEEN.mark()
                 with monkeypatch.context() as mp:
                     if is_new:
                         mp.setattr(blocks, 'SIDE', side)
@@ -252,7 +254,7 @@ def _small(name, monkeypatch, *, side, size, rule=None, rows=None):
                         ov.send(w, ops)
                     except Exception as exc:
                         return type(exc).__name__
-                seen.append(w.outbox(last))
+                seen.append(w.reported(last))
         allow, deny = new.diffs(grid)
         if rows is not None:
             rows.append(new.rows() != old.rows())
@@ -260,7 +262,7 @@ def _small(name, monkeypatch, *, side, size, rule=None, rows=None):
             return 'stale ALLOW' if allow else 'wrong deny'
         if new.rows() != old.rows():
             return 'rows'
-        return 'green' if seen[0] == seen[1] else 'outbox'
+        return 'green' if seen[0] == seen[1] else 'reported'
 
 
 @pytest.mark.parametrize('size', [overlay.PAIRS_IN_MEMORY, 1])
@@ -276,7 +278,7 @@ SMALL_CAUGHT = [
     ('removals before additions', 'a star arrives, the person held by an edge that goes',
      'across', 'ValueError'),
     ('a person without a node not written', 'a star arrives, the person without a node',
-     'across', 'outbox'),
+     'across', 'reported'),
     ('exceptions of one operand for all, a person at a time',
      'two open folders, blocked in one', 'across', 'stale ALLOW'),
     ('exceptions of one operand for all, an object at a time',
@@ -563,14 +565,14 @@ def _case(engine, seed, mp, tag):
             here = f'seed {seed} step {step} {how} side {side} bound {size}'
             outcome = []
             for w, is_new in ((new, True), (old, False)):
-                last = outbox_watermark(w.session, w.store_id)
+                last = SEEN.mark()
                 with mp.context() as m:
                     if is_new:
                         m.setattr(blocks, 'SIDE', side)
                         m.setattr(overlay, 'PAIRS_IN_MEMORY', size)
                     try:
                         ov.send(w, ops, how)
-                        outcome.append(('ok', w.outbox(last)))
+                        outcome.append(('ok', w.reported(last)))
                     except AdmissionRejected:
                         outcome.append(('refused', None))
             assert outcome[0][0] == outcome[1][0], here

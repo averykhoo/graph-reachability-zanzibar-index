@@ -235,10 +235,6 @@ for where the lock cannot be taken.
 
 - **The tuple log is permanent.** Every write adds a row, removals included, and nothing
   compacts it.
-- **The change outbox grows on every write** that changes the index, one row per pair
-  added or removed. The library never prunes it for you. See
-  {py:func}`zanzibar.graphindex.prune_outbox` and the [database tables](../reference/tables.md)
-  reference.
 
 ## SQLite or PostgreSQL
 

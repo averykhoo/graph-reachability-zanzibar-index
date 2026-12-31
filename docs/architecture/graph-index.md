@@ -22,12 +22,9 @@ same products — that is why removal is exact with no re-derivation. Consequenc
 
 * **Cycles are impossible to tolerate** (infinite path multiplicity): every add runs a
   reverse-reachability pre-check and raises `ValueError('...cycle...')`.
-* Reachability flips (0→positive = ADDED, →0 = REMOVED) are emitted as
-  **outbox rows** (`DeltaOutbox`, sent by `Overlay._send_flips`) inside the writing transaction. No write
-  path returns delta lists; drain with `zanzibar.graphindex.outbox.drain_deltas(session, store,
-  watermark)`. A build of the whole index in one step writes one `SNAPSHOT` row instead, and
-  draining across it raises `SnapshotRequired`. Outbox rows denormalize both endpoints (type/name/predicate) because
-  implicit-node GC can delete a node row in the same transaction.
+* Reachability flips (0→positive = ADDED, →0 = REMOVED) are not stored. On a schema with boolean relations the
+  write call hands them to the cascade's memory (`overlay.py::Overlay._feed` into `unheard.py`), which is
+  dropped when the transaction ends. No write path returns delta lists.
 
 **Node identity** is `(store_id, predicate, type, name, wildcard)`; `wildcard ∈
 {'', 'any', 'all'}` and `name == '*'` iff `wildcard != ''`. Implicit nodes are GC'd
@@ -75,7 +72,7 @@ cycle (subject-role and object-role are different nodes). Don't "fix" either.
 1. Raw tuple → `RuleSet.apply` (admission Filters, first-match; rewrite Rules,
    worklist fan-out; boolean relations: RewriteFilter fan-in onto leaf families).
 2. Each derived triple → `WildcardIndex.add_tuple/remove_tuple` (validation, bridges,
-   exclusivity assert, core edge op, outbox emission).
-3. Boolean schemas only: `DeltaProcessor.run_cascade(watermark)` — same transaction.
+   exclusivity assert, core edge op).
+3. Boolean schemas only: `DeltaProcessor.run_cascade()` — same transaction.
 4. `session.commit()` — paranoia mode (if installed) checks invariants pre- and
    post-commit.

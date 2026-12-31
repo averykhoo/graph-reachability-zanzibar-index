@@ -1,8 +1,7 @@
-"""The cascade hears what changed from memory (``graphindex/unheard.py``), not from the outbox.
+"""The cascade hears what changed from memory (``graphindex/unheard.py``), and nothing of it is stored.
 
 A change it never hears is a stale ALLOW under ``but not``, so every test here ends at the
-oracle's answers or at the outbox rows of the same transaction, which are still written and are
-the independent second account of what changed.
+oracle's answers or at the pairs the index stores.
 """
 from __future__ import annotations
 
@@ -14,18 +13,21 @@ from sqlmodel import Session
 
 from tests import cascade_world as cw
 from tests import test_tk349_ordered_solve as worlds
+from tests.changes import SEEN
 from tests.cascade_world import World, bare
 from tests.oracle import Oracle, OracleTuple
 from tests.test_bulk_build import _seed_source
 from tests.test_tk357_cut_cascade import SPARE, Cut, _by_line
-from tests.test_tk383_outbox_chunks import _history
+from tests.test_tk383_change_chunks import _history
 from zanzibar import CascadeNotRun
 from zanzibar._interrupt import InterruptedWrite
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, overlay, unheard
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
+from zanzibar.graphindex.pairstore import stored_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple
 from zanzibar.store import build_index
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 SCHEMA = '''model
   schema 1.1
@@ -98,18 +100,19 @@ def _commit_and_judge(w):
 
 
 # --------------------------------------------------------------------------- #
-# What is heard is what the outbox says
+# What is heard is what was fed, and adds up to what is stored
 # --------------------------------------------------------------------------- #
 
 class _Both:
-    """The two accounts of each transaction of one store: what the cascades heard (with what
-    still waits at the commit) and the outbox rows written."""
+    """The accounts of each transaction of one store: what the cascades heard (with what still
+    waits at the commit), what was fed to the memory, and the pairs the index stores."""
 
     def __init__(self, mp, session, store_id):
         self.session, self.store_id = session, store_id
         self.heard: set = set()
         self.judged = 0
-        self.start = outbox_watermark(session, store_id)
+        self.start = SEEN.mark()
+        self.pairs = self.stored()
         session.rollback()
         real = overlay.Overlay.hear
 
@@ -125,17 +128,29 @@ class _Both:
         mp.setattr(overlay.Overlay, 'hear', hear)
         event.listen(session, 'before_commit', self.judge)
 
+    def stored(self):
+        return {(p.subject_id, p.object_id)
+                for p in stored_pairs(self.session, self.store_id)}
+
     def judge(self, session):
-        rows = outbox_rows(session, self.store_id, self.start)
-        written = {(r.subject_node_id, r.subject_predicate, r.subject_type, r.subject_name,
-                    r.object_predicate, r.object_type, r.object_name) for r in rows}
+        made = SEEN.of(self.store_id, self.start)
+        fed = {(c.subject_node_id, c.subject_predicate, c.subject_type, c.subject_name,
+                c.object_predicate, c.object_type, c.object_name) for c in made}
         heard = self.heard | set(unheard.waiting(session, self.store_id))
-        assert {tuple(h) for h in heard} == written, (
-            'heard and not written', sorted({tuple(h) for h in heard} - written)[:3],
-            'written and not heard', sorted(written - {tuple(h) for h in heard})[:3])
-        self.judged += bool(written)
+        assert {tuple(h) for h in heard} == fed, (
+            'heard and not fed', sorted({tuple(h) for h in heard} - fed)[:3],
+            'fed and not heard', sorted(fed - {tuple(h) for h in heard})[:3])
+        for c in made:                                  # a follower's replay, held strictly
+            pair = (c.subject_node_id, c.object_node_id)
+            assert (pair in self.pairs) is (c.action == 'REMOVED'), c
+            self.pairs ^= {pair}
+        assert self.pairs == self.stored(), 'the changes do not add up to what is stored'
+        self.judged += bool(made)
+        self.forget()
+
+    def forget(self):
         self.heard = set()
-        self.start = outbox_watermark(session, self.store_id)
+        self.start = SEEN.mark()
 
 
 SHAPES = {'view': worlds.VIEW, 'gated': worlds.GATED, 'mixed': worlds.MIXED, 'nest': worlds.NEST}
@@ -145,16 +160,17 @@ PAGES, USERS = [f'p{i}' for i in range(5)], [f'u{i}' for i in range(3)]
 @pytest.mark.parametrize('bound', [1, 10 ** 9], ids=['send-each', 'send-once'])
 @pytest.mark.parametrize('chunk', [1, 10 ** 9], ids=['chunk-1', 'chunk-all'])
 @pytest.mark.parametrize('name', SHAPES)
-def test_what_is_heard_is_what_the_outbox_says(world, monkeypatch, name, chunk, bound):
+def test_what_is_heard_is_what_changed(world, monkeypatch, name, chunk, bound):
     """Histories with adds, removals and moves, one to three of them a transaction: at every
-    commit the pairs the cascade heard are those of the transaction's outbox rows.
+    commit the pairs the cascade heard are those fed to its memory, and the fed changes,
+    replayed over the pairs stored before, give the pairs stored now.
 
     SABOTAGE, RUN 2026-12-30, each in a copy of the tree. ``send`` feeds nothing: all 16 cases,
-    ``('heard and not written', [], 'written and not heard', [(1, '...', 'page', 'p0', 'parent',
+    ``('heard and not written', [], 'fed and not heard', [(1, '...', 'page', 'p0', 'parent',
     'page', ...)])``. The last chunk that is not full is not yielded: the four chunk-all cases
     with send-once, the same message.
     """
-    monkeypatch.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', chunk)
+    monkeypatch.setattr(overlay, 'CHANGES_AT_A_TIME', chunk)
     monkeypatch.setattr(overlay, 'PAIRS_IN_MEMORY', bound)
     w = world(SHAPES[name])
     with monkeypatch.context() as mp:
@@ -167,7 +183,7 @@ def test_what_is_heard_is_what_the_outbox_says(world, monkeypatch, name, chunk, 
                     w.run(*batch)
                 except Exception as exc:        # a refusal (a cycle): rolled back, both accounts
                     assert not isinstance(exc, AssertionError), exc
-                    both.heard = set()
+                    both.forget()
                 batch = []
         assert both.judged >= 8, both.judged
 
@@ -404,11 +420,11 @@ def test_a_cascade_that_raised_in_a_savepoint_hears_again(world, monkeypatch, me
 
 def test_write_calls_one_after_another_then_one_cascade(world):
     """A grant, a ban, and a user who comes and goes (his node is deleted before the cascade),
-    each a write call of its own; the argument of ``run_cascade`` is not looked at."""
+    each a write call of its own."""
     w = _ready(world)
     _write(w, ('add', bare('b', 'g', 'page:q')), BAN_A,
            ('add', bare('zed', 'g', 'page:new')), ('remove', bare('zed', 'g', 'page:new')))
-    w.proc.run_cascade(10 ** 12)
+    w.proc.run_cascade()
     _commit_and_judge(w)
 
 

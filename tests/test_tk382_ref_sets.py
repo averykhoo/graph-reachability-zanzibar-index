@@ -37,7 +37,7 @@ from zanzibar.schema.errors import InterruptedWrite
 from zanzibar.setengine.engine import StaleLookupIds
 from zanzibar.store import Store, rebuild_index
 
-pytestmark = pytest.mark.filterwarnings('ignore')
+pytestmark = [pytest.mark.filterwarnings('ignore'), pytest.mark.usefixtures('changes')]
 
 BY_SUBJECT, STAR = ResidueBySubject.__table__, ResidueStar.__table__
 DERIVED = ('can_view', 'can_edit')

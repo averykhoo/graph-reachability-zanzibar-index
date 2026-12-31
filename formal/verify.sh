@@ -783,7 +783,12 @@ MIN_CONF_ALL=1297
 # RAISED 2026-12-29 (TK-372 step S10) by one: tests/test_tk372_old_index_refused.py runs the delete statements for
 #   the 0.1.x tables with foreign keys enforced. `pytest tests/ -q --collect-only` -> 8510.
 # RAISED 2026-12-30 (TK-404 step 2) by tests/test_tk404_change_seq.py: 8563 -> 8597.
-MIN_TESTS_ALL=8597
+# LOWERED 2026-12-30 (TK-404 step 3, the change log removed; DEC-50): 8597 -> 8557, `--collect-only` on both trees.
+#   126 ids went and 86 came; the ones that went for good tested retention, build markers, the log's rows,
+#   cursors, `prune_outbox` and the guide page that followed the log.
+# RAISED 2026-12-31 (TK-404 step 3 fix round): 8557 -> 8559, `--collect-only`; two savepoint ``close`` cases in
+#   tests/test_tk404_changes_reported.py.
+MIN_TESTS_ALL=8559
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -924,8 +929,11 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 #   all holding a connection.
 # RAISED 2026-12-30 (TK-404 step 1 last round): three tests in tests/test_tk404_cascade_memory.py, all holding a connection.
 # RAISED 2026-12-30 (TK-404 step 2) by tests/test_tk404_change_seq.py: 34 collected, all 34 held a connection.
-MIN_PG_ALL=3084
-MIN_PG_ON_SERVER=2472
+# LOWERED 2026-12-31 (TK-404 step 3, the change log removed): -12 collected, -11 on the server (PostgreSQL 16; 68 ids
+#   went and 56 came), the same subjects as the MIN_TESTS_ALL entry above.
+# RAISED 2026-12-31 (TK-404 step 3 fix round): +2 collected, +2 on the server (PostgreSQL 16), the same two cases.
+MIN_PG_ALL=3074
+MIN_PG_ON_SERVER=2463
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

@@ -57,7 +57,6 @@ from zanzibar.graphindex.invariants import (InvariantViolation, check_i14_delta,
                                             check_invariants)
 from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.pairstore import iter_pairs
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
 from tests.wildcard_helpers import lose_pair, make_wildcard_index, snapshot
@@ -89,14 +88,13 @@ def _write(rs, session, widx, proc, raw, *, action='add', commit=True):
     """One raw tuple through the rewrite fan-out + same-transaction cascade (+ commit):
     the ``tests/test_i14_crossing_middles.py::_write`` convention."""
     sp, st, sn, rel, ot, on = raw
-    wm = outbox_watermark(session, widx.idx.store_id)
     triple = RelationalTriple(Entity(st, sn), rel, Entity(ot, on),
                               Ellipsis if sp == '...' else sp)
     op = widx.add_tuple if action == 'add' else widx.remove_tuple
     for d in rs.apply(triple):
         op('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
            d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-    proc.run_cascade(wm)
+    proc.run_cascade()
     if commit:
         session.commit()
 

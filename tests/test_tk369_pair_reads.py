@@ -43,7 +43,7 @@ from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex import pairreads, pairsets, pairstore
 from zanzibar.graphindex import wildcard as wildcard_module
-from zanzibar.graphindex.invariants import InvariantViolation, verify_outbox_deltas
+from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
 from zanzibar.graphindex.models import Node, ReachIn
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema, parse_schema_ast
@@ -505,15 +505,15 @@ def test_a_dense_answer_is_named_without_a_transaction(engine, monkeypatch):
         assert any(q.startswith('select id, name from zanzibar_node_v2') for q in seen), seen
 
 
-def test_an_audit_of_the_outbox_reads_the_pairs(engine):
+def test_an_audit_of_an_emptied_store_refuses(engine):
     """It never passes on a store it could not read: with every pair gone it refuses."""
     with Session(engine) as s:
-        docs(s)
-        verify_outbox_deltas(s, 'sets', 0, verify_all=True)
+        info = docs(s).ruleset.schema_info
+        check_invariants(s, 'sets', info)
         mine = select(Node.id).where(Node.store_id == 'sets')
         s.execute(delete(ReachIn).where(ReachIn.object_id.in_(mine)))
         with pytest.raises(InvariantViolation, match='no pair is stored'):
-            verify_outbox_deltas(s, 'sets', 0, verify_all=True)
+            check_invariants(s, 'sets', info)
 
 
 def test_a_residue_grant_to_one_subject():

@@ -3,6 +3,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from tests.changes import changes  # noqa: F401  (a fixture for every module)
 
 
 # --------------------------------------------------------------------------- #

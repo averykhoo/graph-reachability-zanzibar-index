@@ -14,7 +14,6 @@ from types import EllipsisType
 import pytest
 
 from zanzibar.schema import AdmissionRejected
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from tests.oracle import Oracle, OracleTuple
@@ -227,7 +226,7 @@ def test_wildcard_property_vs_oracle(load_fga_schema, seed):
 #   M8   CAUGHT   INSTRUMENT KILL: recorder observes nothing                  8 red
 #   M9   CAUGHT   effective filter -> `if True` (read RAW as reach)   2 controls red
 #   M10  CAUGHT   drop only the `n != '*'` clause                     1 control red
-#   M11  CAUGHT   omit proc.run_cascade(wm)                            2 of 3 seeds
+#   M11  CAUGHT   omit proc.run_cascade()                            2 of 3 seeds
 #
 # `M4` is legitimately inert: one of the two star subjects is enough for the
 # feature. `M5` and `M10` were INERT on the FIRST run of that sweep and are real
@@ -400,14 +399,12 @@ def test_middle_sync_record_excludes_the_wildcard_entity(load_fga_schema):
     # runs OUTSIDE the recorder, which observes the user write alone.
     proc = DeltaProcessor(widx, ruleset.compiled)
     grant = ('...', 'user', 'u1', 'viewer', 'folder', '*')
-    wm = outbox_watermark(session, 'test')
     _apply(widx, ruleset, grant, 'add')
-    proc.run_cascade(wm)
+    proc.run_cascade()
     session.commit()
-    wm = outbox_watermark(session, 'test')
     with record_middle_syncs(widx) as rec:
         _apply(widx, ruleset, grant, 'remove')
-    proc.run_cascade(wm)
+    proc.run_cascade()
     session.commit()
     session.close()
 
@@ -524,14 +521,13 @@ def test_wildcard_property_crossable_vs_oracle(load_fga_schema, seed):
                 op, raw = 'remove', rng.choice(sorted(present))
 
             try:
-                wm = outbox_watermark(session, widx.idx.store_id)
                 _apply(widx, ruleset, raw, op)
                 # Boolean schema: the cascade is part of the WRITE, same txn
                 # (CLAUDE.md "Derived-relation exclusivity (I5)"). Omitting it does
                 # not error -- `restricted` simply answers False forever, which this
                 # walk caught as an oracle mismatch on the first seed that granted
                 # an `editor` (observed 2026-09-19d, seeds 0 and 2).
-                proc.run_cascade(wm)
+                proc.run_cascade()
                 session.commit()
             except AdmissionRejected:
                 session.rollback()

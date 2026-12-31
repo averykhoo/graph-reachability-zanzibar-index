@@ -15,8 +15,8 @@ invariants that can be asserted from a session snapshot:
       bridges -- for every live ENTITY of the shape's type, not merely for entities
       that happen to intern a node of that shape.
   I4-I7 cover derived-predicate state (namespace classification, derived-relation
-      exclusivity, residue placement, residue-version monotonicity); I10 is outbox
-      row sanity and I13 node reference-count degree. ``check_invariants`` lists
+      exclusivity, residue placement, residue-version monotonicity); I13 is node
+      reference-count degree. ``check_invariants`` lists
       exactly what it runs.
 
 I11 (read purity) and I12 (rejection cleanliness) are *differential* invariants -- they
@@ -54,14 +54,10 @@ too expensive for production, while a cheaper tier can still run there:
                  schema). An untouched entity's I14 state, and an I13 refcount
                  corruption, stay full-tier only.
                  Pre-commit only, so a violation ABORTS the writing transaction.
-  ``'full'``     everything above: ``check_invariants`` plus the delta-scoped BFS verifier, pre-commit AND post-commit
-                 in a fresh session. O(store) per commit, plus O(pairs x edges) for
-                 the verifier. Prerelease/test tier. The verifier's worklist is NOT the
-                 outbox alone (TK-339): each write call tells the guard the pairs it
-                 inserted or deleted (``note_edge_flips``), so a closure change that no
-                 outbox row reports is still checked against BFS, and on a schema with
-                 derived relations a flip with no outbox row fails outright.
-                 ``ParanoiaGuard`` lists what still escapes.
+  ``'full'``     everything above: ``check_invariants``, pre-commit AND post-commit in a fresh
+                 session, and before the commit, on a schema with derived relations,
+                 ``check_changes_reported``: every closure change the writes made was told to
+                 the cascade. O(store) per commit. Prerelease/test tier.
   ``'fixpoint'`` everything ``'full'`` runs, PLUS a per-cascade I9 check: after each cascade
                  drains, re-reconcile every key the cascade SCHEDULED and require each
                  to be a fixpoint. It is the only detector for an execution-side
@@ -90,7 +86,7 @@ is caught; see the tier above).
 # is TK118.
 # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.1/§8.2; boolean spec
 # §8.1; pin: ``tests/test_reg14_residue_gc_elision.py``; ``tests/test_p12_severity_sign.py``;
-# ``tests/test_tk118_residue_i14.py``; I1/I2/I3/I13/I14 + I4-I7 + I10; `docs/perf-next-
+# ``tests/test_tk118_residue_i14.py``; I1/I2/I3/I13/I14 + I4-I7; `docs/perf-next-
 # round.md`; TK74, docs/tk74-staleness-net-2026-09-18.md sec 9.2 / sec 10.3.
 
 from __future__ import annotations
@@ -108,8 +104,7 @@ from sqlmodel import Session, col, select
 
 from zanzibar._autoflush import own_autoflush
 from . import pairstore
-from .models import OUTBOX_SNAPSHOT, DeltaOutbox, Node, Residue
-from .outbox import outbox_watermark, rows_since_snapshot
+from .models import Node, Residue
 
 if TYPE_CHECKING:
     from zanzibar.schema import SchemaInfo
@@ -247,7 +242,7 @@ def _fail(msg: str) -> NoReturn:
 def check_invariants(session: Session, store_id: str,
                      schema_info: 'SchemaInfo | None' = None,
                      residue_versions: dict[int, int] | None = None) -> None:
-    """Assert I1-I7 + I10 + I13 + I14 (+ node encoding) over the store's
+    """Assert I1-I7 + I13 + I14 (+ node encoding) over the store's
     committed-or-pending rows.
 
     Read that list against the BODY below, not against prose elsewhere: three
@@ -260,7 +255,7 @@ def check_invariants(session: Session, store_id: str,
 
     Unconditional: node encoding, I1 (count algebra), I2 (acyclicity of the direct-edge
     graph), I3's direct-edge variant + same-shape bridge rules, I13 (reference_count ==
-    direct-edge degree), and I10 (outbox row sanity).
+    direct-edge degree).
 
     ``schema_info`` gates the schema-dependent invariants: the rest of I3 (bridge
     completeness/exclusivity), I14 crossing-middle completeness, I4 namespace
@@ -419,7 +414,6 @@ def check_invariants(session: Session, store_id: str,
         _check_derived_invariants(session, store_id, schema_info, nodes, edges, by_id,
                                   residue_versions)
 
-    _check_outbox_sanity(session, store_id)
 
 
 def _check_i14(crossable, concrete_nodes, wildcard_nodes, direct_edge_set) -> None:
@@ -785,21 +779,6 @@ class Touched:
         said[1].update(shapes)
 
 
-def _check_outbox_sanity(session: Session, store_id: str) -> None:
-    """I10: outbox rows well-formed (the watermark bookkeeping lives with paranoia)."""
-    rows = session.exec(
-        select(DeltaOutbox).where(DeltaOutbox.store_id == store_id)).all()
-    for r in rows:
-        if r.action == OUTBOX_SNAPSHOT:
-            if r.subject_node_id or r.object_node_id or r.subject_type or r.object_type:
-                _fail(f'I10: outbox row {r.id} stands for a whole build and names a pair')
-            continue
-        if r.action not in ('ADDED', 'REMOVED'):
-            _fail(f'I10: malformed outbox action {r.action!r} (row {r.id})')
-        if not r.object_type or not r.object_predicate or not r.subject_type:
-            _fail(f'I10: outbox row {r.id} missing denormalized endpoints')
-
-
 @own_autoflush(stages=False)
 def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
     """Id-independent (node_rows, edge_rows) multisets, for I11/I12 comparisons: two
@@ -816,108 +795,33 @@ def snapshot_rows(session: Session, store_id: str) -> tuple[Counter, Counter]:
     return node_rows, edge_rows
 
 
+#: The pairs reported to the cascade, each with whether it was last reported as added; None
+#: where that no longer says what is stored (a savepoint rolled back, or a build).
+Heard = dict[tuple[int, int], 'bool | None']
+
+
 @own_autoflush(stages=False)
-def verify_outbox_deltas(session: Session, store_id: str, after_id: int = 0, *,
-                         touched: 'dict[tuple[int, int], bool] | None' = None,
-                         verify_all: bool = False,
-                         require_rows: bool = False) -> None:
-    """Delta-scoped verification. The worklist is the union of three sources:
-
-    * the outbox range ``id > after_id``: the pairs whose reachability allegedly
-      flipped. For each pair's *final* action, recompute reachability by BFS over
-      direct edges and compare with both the stored pair and the claimed flip. If the
-      range holds a build in one step (a ``SNAPSHOT`` row), the claims below it are void
-      and ``verify_all`` is on: that build lists no pair, so every pair is checked;
-    * ``touched`` (``{(subject_id, object_id): was_present}``, filled by the guard from
-      the pairs a write inserted or deleted): BFS against the stored pair, with
-      no claim to compare, so a change the outbox does not report is checked;
-    * ``verify_all``: every stored pair (a set member), plus every (a, c) with a direct
-      pair a -> b and a stored pair b -> c. The whole-store audit refuses damaged sets
-      first, so no test shows what this branch or the BFS adds to it.
-
-    ``require_rows`` (the guard passes it on a schema with derived relations, where every
-    flip is written to the outbox): a touched pair with no outbox row in the range whose
-    pair is present now but was not at the first recorded event, or the other
-    way round, fails with ``delta-scoped: closure flip not in the outbox``. The rule is
-    NET (``was_present != present now``): a flip rolled back inside a savepoint leaves
-    the pair as it was and owes nothing. A Core write records no pair, so a flip made
-    that way is compared with BFS but owes no outbox row.
-
-    Returns early only when all three worklists are empty. O(affected x local
-    neighbourhood) -- the full closure recompute stays a test-suite job, never a
-    per-write cost. Limit: without ``verify_all`` a pair the writer FORGOT to
-    write or delete is seen only if it is in the worklist for another reason (an
-    outbox claim, or its own flush); nothing here enumerates the missing pairs."""
-    # Provenance (moved out of the docstring, TK123 item 14): boolean spec §8.3;
-    # the touched / verify_all / require_rows worklists are TK-339
-    # (docs/r6-triple-plan-2026-12-22.md sec 3.2, 3.3).
-    rows, built = rows_since_snapshot(session, store_id, after_id)
-    verify_all = verify_all or built
-    touched = touched or {}
-    if not rows and not touched and not verify_all:
-        return
-
-    final: dict[tuple[int, int], str] = {}
-    for r in rows:
-        final[(r.subject_node_id, r.object_node_id)] = r.action
-
-    adj: dict[int, list[int]] = {}
-    closure: dict[tuple[int, int], int] = {}
-    asked = None if verify_all else {*final, *touched}   # keep only what is looked up
-    for e in pairstore.iter_pairs(session, store_id):
-        if e.direct_edge_count > 0:
-            adj.setdefault(e.subject_id, []).append(e.object_id)
-        if asked is None or (e.subject_id, e.object_id) in asked:
-            closure[(e.subject_id, e.object_id)] = e.indirect_edge_count
-
-    def bfs_reaches(src: int, dst: int) -> bool:
-        seen = {src}
-        frontier = [src]
-        while frontier:
-            nxt = []
-            for n in frontier:
-                for m in adj.get(n, ()):
-                    if m == dst:
-                        return True
-                    if m not in seen:
-                        seen.add(m)
-                        nxt.append(m)
-            frontier = nxt
-        return False
-
-    work: dict[tuple[int, int], str | None] = dict(final)
-    for pair in touched:
-        work.setdefault(pair, None)
-    if verify_all:
-        out_of: dict[int, list[int]] = {}
-        for (s, o), n in closure.items():
-            if n > 0:
-                work.setdefault((s, o), None)
-                out_of.setdefault(s, []).append(o)
-        for a, direct in adj.items():
-            for b in direct:
-                for c in out_of.get(b, ()):
-                    work.setdefault((a, c), None)
-
-    for (s, o), action in work.items():
-        reachable = bfs_reaches(s, o)
-        row_positive = closure.get((s, o), 0) > 0
-        if reachable != row_positive:
-            _fail(f'delta-scoped: closure row disagrees with direct-edge BFS for '
-                  f'({s} -> {o}): bfs={reachable} row={row_positive}')
-        if action is None:
-            continue
-        expected = (action == 'ADDED')
-        if reachable != expected:
-            _fail(f'delta-scoped: outbox claims {action} for ({s} -> {o}) but BFS '
-                  f'reachability is {reachable}')
-
-    if require_rows:
-        for (s, o), was_present in touched.items():
-            present = closure.get((s, o), 0) > 0
-            if (s, o) not in final and present != was_present:
-                _fail(f'delta-scoped: closure flip not in the outbox for ({s} -> {o}): '
-                      f'row was present={was_present}, is present={present}')
+def check_changes_reported(session: Session, store_id: str,
+                           touched: dict[tuple[int, int], bool], heard: Heard) -> None:
+    """Whether the cascade was told what the writes changed. Fails with ``delta-scoped:
+    closure flip not reported to the cascade`` for a pair of ``touched`` (``{(subject_id,
+    object_id): was present}``) that is now otherwise and is not in ``heard``, and for a pair
+    of ``heard`` whose last report is not what is stored: a later flip of it was lost, though
+    it may have no net change. A change undone inside a savepoint owes nothing. It trusts the
+    stored pairs: ``check_invariants`` holds them to the direct edges."""
+    asked = {*touched, *heard}
+    from .pairsets import PairSets                         # here: it imports this module
+    present = set(PairSets(session, store_id).counts(asked)) if asked else set()
+    for pair, was_present in touched.items():
+        if (pair in present) != was_present and pair not in heard:
+            _fail(f'delta-scoped: closure flip not reported to the cascade for '
+                  f'({pair[0]} -> {pair[1]}): row was present={was_present}, '
+                  f'is present={pair in present}')
+    for pair, added in heard.items():
+        if added is not None and added != (pair in present):
+            _fail(f'delta-scoped: closure flip not reported to the cascade for '
+                  f'({pair[0]} -> {pair[1]}): it was last reported added={added}, which is not '
+                  f'what is stored')
 
 
 class ParanoiaGuard:
@@ -928,24 +832,19 @@ class ParanoiaGuard:
     ``'residue'``) UPGRADES in place instead of stacking a second pair of listeners
     and double-checking every commit.
 
-    At the full tier and above the guard also feeds the delta verifier its worklist
-    beyond the outbox (TK-339): ``touched`` maps each ``(subject_id, object_id)`` a write
-    inserted or deleted (``note_edge_flips``) to whether that pair was present at the FIRST
-    such event in the root transaction, and ``verify_all`` is set by a bulk build
-    (``note_bulk_load``) and when ``raise_to`` crosses into the full tier.
-    ``touched`` is emptied when the ROOT transaction ends, however it ends (the outbox
-    rows it is compared with end with it), never by a savepoint; ``verify_all`` only by a
-    root commit, because a raise still owes its check after a rollback.
+    At the full tier and above, on a schema with derived relations, the guard also holds what
+    the writes changed against what the cascade was told (``check_changes_reported``):
+    ``touched`` maps each ``(subject_id, object_id)`` a write inserted or deleted
+    (``note_edge_flips``) to whether that pair was present at the FIRST such event in the root
+    transaction, and ``heard`` holds the pairs reported to the cascade (``heard_set``). Both are
+    emptied when the ROOT transaction ends, however it ends, never by a savepoint.
 
     NOT seen: a statement of anybody else on the pair tables. The package writes pairs
     through the connection, and says what it wrote: a write call when it sends its rows
     (``note_edge_flips``, ``note_node_writes``) and a bulk build (``note_bulk_load``). The
-    whole-store audit of ``check_invariants`` finds what such a statement broke.
-
-    Known uses that can fail a HEALTHY commit, because the outbox range or ``touched`` is
-    not then this transaction's flips: pruning the outbox inside the writing transaction; and
-    installing a guard inside a transaction that already wrote outbox rows and is then rolled
-    back.
+    whole-store audit of ``check_invariants`` finds what such a statement broke. Nor a
+    savepoint opened below the Session (a raw ``SAVEPOINT``, ``Connection.begin_nested``):
+    after its rollback a healthy commit can be refused, so use ``Session.begin_nested``.
     """
 
     def __init__(self, session: Session, store_id: str,
@@ -953,12 +852,6 @@ class ParanoiaGuard:
         self.store_id = store_id
         self.schema_info = schema_info
         self.level = level
-        # Watermark of the last COMMITTED outbox id: rows above it in before_commit
-        # are this transaction's flips. Read from committed state, so a rollback (which
-        # discards its own rows) cannot leave it stale -- provided the guard is installed
-        # before the transaction writes. It advances at the full tier only: a guard raised
-        # from residue still holds its install-time value (class docstring).
-        self.wm = outbox_watermark(session, store_id)
         # I7: last-seen residue versions, monotone across the run. Only advanced by
         # the post-commit pass so rolled-back bumps don't poison the baseline.
         self.committed_versions: dict[int, int] = {}
@@ -970,17 +863,38 @@ class ParanoiaGuard:
         self.i14_types: set[str] = set()
         # TK-389: the same for the residue clauses of the cheap tier.
         self.residues = Touched()
-        # TK-339: the delta verifier's worklist beyond the outbox (class docstring).
+        # What the writes changed and what the cascade was told (class docstring).
         self.touched: dict[tuple[int, int], bool] = {}
-        self.verify_all = False
+        self.heard: Heard = {}
+        # ``heard`` as each open savepoint found it, for its rollback.
+        self._saved: dict[object, Heard] = {}
+        self._released: object = None
+
+    def after_transaction_create(self, transaction) -> None:
+        if transaction.nested:
+            self._saved[transaction] = dict(self.heard)
 
     def after_transaction_end(self, transaction) -> None:
         """Forget the recorded flips when the ROOT transaction ends (commit, rollback or
-        ``close``). Kept past a rollback, a stale ``was_present`` is compared with what
-        ANOTHER session committed since, and that commit's outbox rows may be pruned."""
-        if transaction.parent is None:
+        ``close``). Kept past a rollback, a stale ``was_present`` would be compared with what
+        ANOTHER session committed since."""
+        if transaction.nested:
+            # Released, rolled back or closed: the last two take the rows back, and ``close()``
+            # sends no other event.
+            was = self._saved.pop(transaction, None)
+            if transaction is not self._released:
+                self.heard = was if was is not None else dict.fromkeys(self.heard)
+            self._released = None
+        elif transaction.parent is None:
             self.touched.clear()
+            self.heard.clear()
+            self._saved.clear()
+            self._released = None
             self.residues = Touched()
+
+    def forget_directions(self) -> None:
+        """The reports no longer say what is stored (a build in one step)."""
+        self.heard = dict.fromkeys(self.heard)
 
     def _crossable_types(self) -> frozenset[str]:
         # Cached per schema_info: this runs on EVERY flush, and on a plain schema the
@@ -1036,12 +950,7 @@ class ParanoiaGuard:
 
     def raise_to(self, level: str, schema_info: 'SchemaInfo | None') -> 'ParanoiaGuard':
         if _LEVEL_RANK[level] > _LEVEL_RANK[self.level]:
-            crossing = (paranoia_at_least(level, PARANOIA_FULL)
-                        and not paranoia_at_least(self.level, PARANOIA_FULL))
             self.level = level
-            if crossing:
-                # flushes before the raise went unrecorded: verify the whole store once
-                self.verify_all = True
         if schema_info is not None and self.schema_info is None:
             self.schema_info = schema_info
         return self
@@ -1057,10 +966,8 @@ class ParanoiaGuard:
                 check_invariants(sess, self.store_id, self.schema_info,
                                  residue_versions=dict(self.committed_versions))
                 si = self.schema_info
-                verify_outbox_deltas(
-                    sess, self.store_id, self.wm, touched=self.touched,
-                    verify_all=self.verify_all,
-                    require_rows=bool(si is not None and si.derived_families))
+                if si is not None and si.derived_families:
+                    check_changes_reported(sess, self.store_id, self.touched, self.heard)
             else:                                   # PARANOIA_RESIDUE
                 if self.residues.everything:
                     check_residue_hygiene(sess, self.store_id, self.schema_info)
@@ -1083,10 +990,10 @@ class ParanoiaGuard:
         # such savepoint" on an outer rollback). The I14 sets are emptied only by a
         # real commit, too (see __init__). So only the ROOT commit runs this hook.
         if sess.in_nested_transaction():
+            self._released = sess.get_nested_transaction()
             return
         self.i14_entities.clear()
         self.i14_types.clear()
-        self.verify_all = False                 # touched: see after_transaction_end
         # Post-commit re-checking is a FULL-tier facility only: it cannot abort
         # anything (the commit already landed), so the cheap tier -- whose whole job
         # is to fail closed on the write path -- does not pay for it.
@@ -1111,10 +1018,6 @@ class ParanoiaGuard:
                     f'(tuple log and index); nothing was rolled back')
                 parked.__cause__ = exc
                 sess.info.setdefault(_PENDING_POST_COMMIT_KEY, []).append(parked)
-            # The rows are committed whether or not the re-check passed: advance the
-            # delta verifier's baseline past them either way, or every later
-            # pre-commit pass re-verifies (and re-fails on) this transaction's range.
-            self.wm = outbox_watermark(fresh, self.store_id)
 
 
 _DEFER_POST_COMMIT_KEY = 'zanzibar_defer_post_commit_violations'
@@ -1146,22 +1049,40 @@ def raise_post_commit_violation(session: Session) -> None:
 def note_edge_flips(session: Session, store_id: str, pairs: Iterable[tuple[int, int]], *,
                     was_present: bool) -> None:
     """Tell the store's full-tier guard, if there is one, which ``(subject_id, object_id)``
-    pairs a write call just inserted or deleted: each of them then owes an outbox row."""
+    pairs a write call just inserted or deleted: each of them then owes a report to the
+    cascade."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
     if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
         for pair in pairs:
             guard.touched.setdefault(pair, was_present)
 
 
+def heard_set(session: Session, store_id: str) -> Heard | None:
+    """Where the store's full-tier guard, if there is one, collects the ``(subject_id,
+    object_id)`` pairs that the cascade's memory takes in (``unheard.add``)."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is None or not paranoia_at_least(guard.level, PARANOIA_FULL):
+        return None
+    return guard.heard
+
+
+def note_built(session: Session, store_id: str) -> None:
+    """Tell the store's guard that the index was just derived whole from the stored rows,
+    as the incremental build does: no pair written so far owes the cascade a report."""
+    guard = session.info.get('paranoia_guards', {}).get(store_id)
+    if guard is not None and paranoia_at_least(guard.level, PARANOIA_FULL):
+        guard.heard.update(dict.fromkeys(guard.touched))
+
+
 def note_bulk_load(session: Session, store_id: str) -> None:
     """Tell the store's guard, if there is one, that nodes and edges were loaded past the
-    session's listeners (``core.py::load_rows``): the full tier then verifies every pair of the
-    store at the commit, and the cheap tier every type with crossing nodes."""
+    session's listeners (``core.py::load_rows``): the cheap tier then checks every type with
+    crossing nodes."""
     guard = session.info.get('paranoia_guards', {}).get(store_id)
     if guard is not None and guard.level != PARANOIA_OFF:
         guard.i14_types |= guard._crossable_types()
         guard.residues.everything = True
-        guard.verify_all = True
+        guard.forget_directions()
 
 
 def watches_residues(session: Session, store_id: str) -> bool:
@@ -1270,11 +1191,9 @@ def install_paranoia(session: Session, store_id: str,
     ``level='full'`` (the default, and what every existing caller gets):
 
     - pre-commit (inside the transaction): flush pending state, run the invariant
-      checker AND the delta-scoped verifier over this transaction's outbox range PLUS
-      every pair the transaction's writes inserted or deleted (``ParanoiaGuard.touched``),
-      or the whole store after a bulk build or a raise into this tier
-      (``verify_all``); a violation raises, aborting the commit, so the caller's
-      rollback restores the last consistent state.
+      checker and, on a schema with derived relations, ``check_changes_reported`` over
+      what the transaction's writes changed; a violation raises, aborting the commit, so the
+      caller's rollback restores the last consistent state.
     - post-commit (fresh session, same bind): re-run the checker against what was
       actually committed, catching commit-boundary and session-state bugs.
 
@@ -1308,6 +1227,10 @@ def install_paranoia(session: Session, store_id: str,
     @event.listens_for(session, 'after_flush')
     def _note_flush(sess: Session, _flush_context) -> None:
         guard.note_flush(sess)
+
+    @event.listens_for(session, 'after_transaction_create')
+    def _transaction_began(_sess: Session, transaction) -> None:
+        guard.after_transaction_create(transaction)
 
     @event.listens_for(session, 'after_transaction_end')
     def _transaction_ended(_sess: Session, transaction) -> None:

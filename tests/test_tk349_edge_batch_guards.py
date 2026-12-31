@@ -19,12 +19,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.changes import SEEN
 from tests.cascade_world import World, bare, engine_for
 from tests.test_tk349_edge_batches import KEPT, _corrupt, _people, _run, _sent
 from tests.test_tk349_named_scopes import GRANT, SCHEMA, adds, sees_f
 from zanzibar.graphindex import core
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.schema import PathCountExceeded
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 PLAIN = """model
   schema 1.1
@@ -58,7 +60,7 @@ def _write(w, together, names, group, add):
             for n in people:
                 (w.widx.add_tuple if add else w.widx.remove_tuple)(
                     '...', 'user', n.name, 'member', 'group', group)
-        w.proc.run_cascade(outbox_watermark(w.session, w.store_id))
+        w.proc.run_cascade()
         w.session.commit()
         return 'ok'
     except ValueError as e:
@@ -75,11 +77,13 @@ def _pair(tmp_path, *before):
 
 
 def _both(worlds, *write):
-    """The same write in both worlds: equal refusals, rows and outbox rows."""
+    """The same write in both worlds: equal refusals, rows and reported changes."""
     got = []
     for w, together in zip(worlds, (True, False), strict=True):
-        last = outbox_watermark(w.session, w.store_id)
-        got.append((_write(w, together, *write), w.rows(), _sent(w, last)))
+        last = SEEN.mark()
+        verdict = _write(w, together, *write)
+        # a refused write is rolled back: what it had already told the cascade is nothing
+        got.append((verdict, w.rows(), _sent(w, last) if verdict == 'ok' else []))
     assert got[0] == got[1]
     return got[0][0]
 

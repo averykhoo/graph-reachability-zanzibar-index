@@ -139,7 +139,6 @@ from zanzibar.graphindex import ReachabilityIndex, IndexStore, WildcardIndex
 from zanzibar.graphindex.invariants import check_invariants, check_residue_hygiene
 from zanzibar.graphindex.models import Node, ResidueBySubject, Residue
 from zanzibar.graphindex.pairsets import LAYOUT, bits_of, decode_bits
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.wildcard_helpers import make_wildcard_index, snapshot
 from zanzibar.schema import (AdmissionRejected, Entity, RelationalTriple,
@@ -256,14 +255,13 @@ class _Harness:
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
 
     def apply(self, raw, op):
-        wm = outbox_watermark(self.session, self.store_id)
         sp = Ellipsis if raw[0] == '...' else raw[0]
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         fn = self.widx.add_tuple if op == 'add' else self.widx.remove_tuple
         for d in self.rs.apply(triple):
             fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-        self.proc.run_cascade(wm)
+        self.proc.run_cascade()
         self.session.commit()
 
     def remove_node_cascaded(self, *node):
@@ -272,10 +270,9 @@ class _Harness:
         and the residue reverse index identical before and after it. A change here would
         be a pre-existing ``remove_node`` staleness bug on a boolean schema (an
         equivalence finding for the TK3 row), so it is pinned rather than absorbed."""
-        wm = outbox_watermark(self.session, self.store_id)
         self.widx.remove_node(*node)
         before = (snapshot(self.widx), self.residue_state(), self.ref_index())
-        self.proc.run_cascade(wm)
+        self.proc.run_cascade()
         after = (snapshot(self.widx), self.residue_state(), self.ref_index())
         assert after == before, 'the cascade after an admitted remove_node changed state'
 

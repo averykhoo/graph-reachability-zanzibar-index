@@ -3,7 +3,7 @@
 The twin is ``tests/one_at_a_time.py``, the processor as it was before (one plan evaluation and
 its own reads per subject). Both worlds schedule the same named scopes. After every batch:
 equal verdicts, equal ``changed`` flags of every reconcile call, equal node, edge and residue
-rows, equal outbox rows of the batch (all by name), answers equal to the oracle's, and the
+rows, equal reported changes of the batch (all by name), answers equal to the oracle's, and the
 set context equal to ``_EvalContext`` on every live key, subject by subject and star by star.
 
 SABOTAGES. Twelve weakenings of the set are permanent in ``test_each_weakened_set_is_seen``, each with
@@ -32,6 +32,7 @@ from functools import partial
 import pytest
 from sqlalchemy import event
 
+from tests.changes import SEEN
 from tests.cascade_world import World, bare, engine_for, record_scopes
 from tests.one_at_a_time import object_by_object
 from tests.one_at_a_time import OneAtATime
@@ -40,9 +41,10 @@ from tests.test_tk349_named_scopes import (CASES, E_IN_F, ELSEWHERE, GRANT, GRID
                                            IN_O, SCHEMA, adds, removes, sees_f)
 from tests.test_tk349_scope_fuzz import _batch, _draw
 from zanzibar.graphindex import core, overlay, processor
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor, _EvalContext, _SetContext
 from zanzibar.schema import UnsupportedByGraphIndex, parse_openfga_schema
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 
 def _dispatched(proc):
@@ -141,7 +143,7 @@ def _step(new, old, ops, grid):
     verdicts, sent, flags = [], [], []
     for w in (new, old):
         seen, stop = _dispatched(w.proc)
-        last = outbox_watermark(w.session, w.store_id)
+        last = SEEN.mark()
         try:
             w.run(*ops)
             verdicts.append('ok')
@@ -149,7 +151,7 @@ def _step(new, old, ops, grid):
             verdicts.append('refused')
         finally:
             stop()
-        sent.append(w.outbox(last))
+        sent.append(w.reported(last))
         flags.append(seen)
     if verdicts[0] != verdicts[1]:
         return f'verdicts {verdicts}', None
@@ -161,7 +163,7 @@ def _step(new, old, ops, grid):
     if flags[0] != flags[1]:
         return f'keys or scopes differ: {[x for x in zip(*flags, strict=False) if x[0] != x[1]][:1]}', None
     if sent[0] != sent[1]:
-        return f'outbox rows differ: {sent[0] - sent[1]} / {sent[1] - sent[0]}', None
+        return f'reported changes differ: {sent[0] - sent[1]} / {sent[1] - sent[0]}', None
     differs = _set_differs(new, sorted({q[:3] for q in grid}))
     return (None if differs is None else f'the set differs from one subject: {differs}'), verdicts[0]
 

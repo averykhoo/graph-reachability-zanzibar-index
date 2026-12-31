@@ -11,7 +11,7 @@ from sqlmodel import select
 
 from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants, snapshot_rows
-from zanzibar.graphindex.models import DeltaOutbox, Residue
+from zanzibar.graphindex.models import Residue
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from tests.test_processor import build
@@ -187,19 +187,6 @@ def test_i7_recreated_row_restarts_lineage():
     check_invariants(session, 'test', widx.schema_info, residue_versions=versions)
     assert (row.id + 999, row.object_node_id) not in versions   # pruned
     assert versions[(row.id, row.object_node_id)] == row.version
-    session.close()
-
-
-def test_i10_malformed_outbox_action():
-    session, widx, proc, write = _populated()
-    session.add(DeltaOutbox(store_id='test', subject_node_id=1, object_node_id=2,
-                              action='EXPLODED', subject_type='user', subject_name='x',
-                              subject_predicate='...', object_type='doc', object_name='y',
-                              object_predicate='viewer'))
-    session.flush()
-    with pytest.raises(InvariantViolation, match='I10'):
-        check_invariants(session, 'test', widx.schema_info)
-    session.rollback()
     session.close()
 
 

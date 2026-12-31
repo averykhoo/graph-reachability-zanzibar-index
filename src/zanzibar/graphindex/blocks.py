@@ -11,7 +11,7 @@ The answers and the rows are those of ``DeltaProcessor.reconcile_subjects`` and 
 which stay the judge: the settle pass, the ``fixpoint`` paranoia tier and ``audit_fixpoint``
 (recursive keys too) use them, never these blocks. So do the data cycles of a recursive
 component, and ``backfill`` for every relation that is not recursive. Two things can differ: the
-order of the outbox rows within a stratum, and at the bound on path counts, which writes are
+order of the changes within a stratum, and at the bound on path counts, which writes are
 refused.
 
 For each piece of a stratum that fits the overlay's bound: state what will be read, read it all

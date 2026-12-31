@@ -28,18 +28,18 @@ number INTO it over restating it.
 | quantity | value |
 |---|---|
 | `formal/conformance/` collected | **1297** |
-| `tests/` collected | **8597** |
-| whole-repo suite | **9894** |
+| `tests/` collected | **8559** |
+| whole-repo suite | **9856** |
 | differential conformance tests | **1211** across **20** files |
 | gate-tooling conformance tests | **86** across **4** files |
 | audited theorems (`#print axioms` in `Audit.lean`) | **787** |
 | audit identity pin (`audited_theorems.txt`) | **787** |
 | headline definition pin | **340** rows (**327** declarations + ambient) |
-| `CORRESPONDENCE.md` anchors | **1117** (**670** Python + **447** Lean) |
+| `CORRESPONDENCE.md` anchors | **1109** (**664** Python + **445** Lean) |
 | `corpus.SCHEMAS` | **30** |
 | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
 | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8597, `EXPECTED_MIN_AUDITS`=460 |
+| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8559, `EXPECTED_MIN_AUDITS`=460 |
 
 **State-gate projection ledger — what the differential gate does NOT compare.**
 Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
@@ -169,9 +169,9 @@ a modelling gap with nothing on the Lean side to compare against.)
 enumeration is exhaustive only up to its tiny documented bounds
 (k ≤ 3 or 4 tuples, 2 names/type, six shapes). Two Python-side artifacts sit
 outside the state gate's canonical form entirely — the `Edge.derived` flag
-and the outbox rows/watermark (drained-ness is gated as a boolean, not row
+and the changes told to the cascade (drained-ness is gated as a boolean, not row
 equality) — so they are pinned only by the Python-internal invariants
-(I5, I10 + the §8.3 delta-scoped verifier), never against Lean. Never let a
+(I5 + `check_changes_reported`), never against Lean. Never let a
 summary round any of these back up, and never let "the algorithms are proven"
 become "the code is formally verified."
 
@@ -675,8 +675,7 @@ Everything §7 lists, plus the fragment carries:
    is outside that module's reach and is pinned by `tests/test_tk28_streaming_build.py`
    (random worlds, both databases, each rule of the builder broken once) and
    `tests/test_bulk_build.py`. What the conformance module does not cover: remove
-   histories, the outbox (one `SNAPSHOT` row per build; the Lean dump has no outbox
-   channel), and bridges and I14 crossable middles, which no `GRAPH_FRAGMENT` corpus
+   histories, and bridges and I14 crossable middles, which no `GRAPH_FRAGMENT` corpus
    reaches; the two test modules above cover those against the tuple-by-tuple load.
    The Python-vs-Python identity gate remains as a second net
    (`tests/test_bulk_build.py`, 7 corpora: same snapshot built both ways must

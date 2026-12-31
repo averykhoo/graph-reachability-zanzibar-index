@@ -29,7 +29,7 @@ The rest was seen to fail too, 2026-12-25, on a copy of the package with one rul
     the residues are read to see who is named   ..._does_not_read_the_others: 240 <= 3
     the names of the flips are read last        ..._is_right_at_every_bound_...[1-public]:
                                                 'two people leave...': InvariantViolation. Found by
-                                                that world the same day, then as 'outbox': a row of
+                                                that world the same day, then as a missing report of
                                                 a person who had just died was sent without a name.
     the sum of the ways is not asked            DID NOT RAISE PathCountExceeded
     a pair that came back has no stored row     ..._goes_and_comes_back_in_one_batch, sync and batch:
@@ -49,6 +49,7 @@ from sqlalchemy import event, func, select, text
 from sqlmodel import Session
 
 from tests import cascade_world as cw
+from tests.changes import SEEN
 from tests.cascade_world import World, bare
 from tests.test_matrix import AdmissionRejected
 from zanzibar._interrupt import InterruptedWrite
@@ -58,10 +59,11 @@ from zanzibar.graphindex.cascade_mark import clear
 from zanzibar.graphindex.core import ClosureFanoutExceeded, PathCountExceeded
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Node, ReachIn, Residue
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.schema import Entity, RelationalTriple
 from zanzibar.store import Store
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 HEAD = '''model
   schema 1.1
@@ -170,12 +172,11 @@ def send(w, ops, how='public'):
     now = set(w.stored)
     halves = [ops] if how in ('public', 'outer') else [ops[:len(ops) // 2], ops[len(ops) // 2:]]
     try:
-        first = outbox_watermark(w.session, w.store_id)
         with (w.widx.idx._write_call() if how.startswith('outer') else nullcontext()):
             for part in halves:
                 for op, t in _edges(w, part):
                     (w.widx.add_tuple if op == 'add' else w.widx.remove_tuple)(*t)
-                w.proc.run_cascade(first)
+                w.proc.run_cascade()
         w.session.commit()
     except BaseException:
         w.session.rollback()
@@ -302,12 +303,13 @@ WITNESSES = {
 }
 
 
-def replay(w):
-    """The pairs a consumer of the outbox ends up with, by name, stars by their number."""
+def replay(w, mark):
+    """The pairs a follower of the reported changes ends up with, by name, stars by their
+    number."""
     stars = {n.id: n.wildcard for n in w.session.execute(select(Node).where(
         Node.store_id == w.store_id, Node.wildcard != '')).scalars()}
     have = set()
-    for r in outbox_rows(w.session, w.store_id, 0):
+    for r in SEEN.of(w.store_id, mark):
         pair = ((r.subject_predicate, r.subject_type, r.subject_name,
                  stars.get(r.subject_node_id, '')),
                 (r.object_predicate, r.object_type, r.object_name,
@@ -333,6 +335,7 @@ def _witness(make, name, how, *, size=overlay.PAIRS_IN_MEMORY, patch=None, **kw)
     without its node', or the name of the exception. The rows are compared with a bulk-free rebuild from the tuples."""
     schema, first, steps = WITNESSES[name]
     w = make(schema, **kw)
+    mark = SEEN.mark()
     w.run(*first)                                       # built unbroken
     try:
         with pytest.MonkeyPatch.context() as mp:
@@ -349,8 +352,8 @@ def _witness(make, name, how, *, size=overlay.PAIRS_IN_MEMORY, patch=None, **kw)
                            for r in rels for i in range(SPREAD if schema is DOC else 4)])
     if allow or deny:
         return 'stale ALLOW' if allow else 'wrong deny'
-    if replay(w) != {pair[:2] for pair in w.rows()[1]}:
-        return 'outbox'
+    if replay(w, mark) != {pair[:2] for pair in w.rows()[1]}:
+        return 'reported'
     fresh = make(schema)
     for raw in sorted(w.stored):
         fresh.run(('add', raw))
@@ -452,7 +455,7 @@ def _sent_flips_lost(mp):
 
     def send(self):
         if inside:
-            self.fed = len(self.flips)
+            self.flips.clear()
         real_send(self)
     mp.setattr(processor.DeltaProcessor, '_run_cascade', run)
     mp.setattr(Overlay, 'send', send)
@@ -495,8 +498,12 @@ def _reached_as_stored(mp):
 
 
 def _loss_as_gain(mp):
-    real = Overlay._flip
-    mp.setattr(Overlay, '_flip', lambda self, s, o, added: real(self, s, o, True))
+    real = Overlay._feed
+
+    def feed(self):
+        self.flips = [(s, o, True) for s, o, _ in self.flips]
+        real(self)
+    mp.setattr(Overlay, '_feed', feed)
 
 
 def _everyone_is_anyone(mp):
@@ -553,7 +560,7 @@ SABOTAGES = {
         _reached_as_stored, 'a page gets a parent, and in the same write somebody loses it',
         'outer', 50_000, 'stale ALLOW'),
     'a loss reported as a gain': (
-        _loss_as_gain, 'one person loses three pages', 'public', 50_000, 'outbox'),
+        _loss_as_gain, 'one person loses three pages', 'public', 50_000, 'reported'),
 }
 
 
@@ -575,11 +582,10 @@ GRID = [('...', 'user', u, r, 'doc', f'd{i}') for u in 'abc' for r in ('view', '
 
 def edges(w, ops, cascade=True):
     """``ops`` without a commit."""
-    at = outbox_watermark(w.session, w.store_id)
     for op, t in _edges(w, ops):
         (w.widx.add_tuple if op == 'add' else w.widx.remove_tuple)(*t)
     if cascade:
-        w.proc.run_cascade(at)
+        w.proc.run_cascade()
 
 
 def nothing_open(w):
@@ -634,9 +640,6 @@ def test_a_reader_between_two_writes_sees_the_first(worlds):
     see = set(w.session.execute(select(Node.id).where(
         Node.store_id == w.store_id, Node.predicate == 'see')).scalars())
     assert sum(p.object_id in see for p in stored_pairs(w.session, w.store_id)) == 4
-    assert len(outbox_rows(w.session, w.store_id, 0)) == len(
-        w.session.execute(text('select 1 from zanzibar_delta_outbox_v2 where store_id = :s'),
-                          {'s': w.store_id}).all())
     edges(w, LEAVE)
     assert not w.widx.check('...', 'user', 'a', 'see', 'doc', 'd3')
     w.session.commit()
@@ -656,9 +659,9 @@ def test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows(worlds, ope
     del opened[:]
     with w.widx.idx._write_call() as m:
         edges(w, JOIN, cascade=False)
-        assert len(m.changed) == 9 and m.foreign == 1 and m.sends == 0
+        assert len(m.changed) == 9 and m.foreign == 0 and m.sends == 0
         assert count_edges() == before + 9      # the group, and ``e`` and its leaf on 4 documents
-        assert m.foreign == 2 and m.sends == 1 and not m.changed and m.by_s
+        assert m.foreign == 1 and m.sends == 1 and not m.changed and m.by_s
         w.session.execute(text('update zanzibar_node_v2 set implicit = implicit where 1 = 0'))
         assert not m.by_s                           # a write of theirs: nothing read is kept
         assert w.widx.check('...', 'user', 'a', 'e', 'doc', 'd1')
@@ -689,10 +692,13 @@ def test_a_commit_inside_an_open_call_is_refused(worlds):
 
 
 def _fail_at(mp, name, at, exc):
-    """The ``at``-th call of ``Overlay.<name>`` raises instead."""
+    """The ``at``-th call of ``Overlay.<name>`` raises instead. ``_feed`` is counted only as a
+    part of a send: a cascade calls it too, with nothing half written."""
     real, calls = getattr(Overlay, name), []
 
     def fail(self, *a, **kw):
+        if name == '_feed' and not self.torn:
+            return real(self, *a, **kw)
         calls.append(1)
         if len(calls) == at:
             raise exc
@@ -704,7 +710,7 @@ def _fail_at(mp, name, at, exc):
 # Where a write can be cut off: while the numbers in memory are changed, and at each part of
 # sending them.
 CUTS = [('_set', 2), ('_send_edges', 1), ('_send_records', 1), ('_send_nodes', 1),
-        ('_insert_edges', 1), ('_send_flips', 1)]
+        ('_insert_edges', 1), ('_feed', 1)]
 
 
 @pytest.mark.parametrize('exc', [RuntimeError, KeyboardInterrupt], ids=lambda e: e.__name__)
@@ -823,7 +829,7 @@ def test_the_locks_come_first_and_in_their_order(worlds, count):
     said = count(w, lambda: store.add_tuple('user:a', 'member', 'group:g'))
     step = 'UPDATE zanzibar_store_v2'       # the index's lock is an UPDATE on both (TK-404)
     source, index = first(said, *lock, 'zanzibar_schema_record'), first(said, step)
-    reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'reach_', 'residue_v2', 'delta_outbox_v2')]
+    reads = [first(said, f'zanzibar_{t}') for t in ('node_v2', 'reach_', 'residue_v2')]
     assert source < index < min(reads), said
     w.session.commit()
     said = count(w, lambda: w.widx.idx.add_edge('...', 'user', 'a', 'member', 'group', 'g'))
@@ -1236,11 +1242,13 @@ def test_the_statements_do_not_grow_with_the_rows(worlds, count, name):
 #: Two adds went down on 2026-12-26 (from 22 and 27): a key that gains an edge is no longer
 #: asked whether its node can be collected (``blocks.py::_write``). "Many pages below one" went
 #: from 31 to 30 on 2026-12-28: its component is solved by depth levels (TK-383). All went down by
-#: one on 2026-12-30: the cascade no longer reads the outbox position before the write (TK-404).
+#: one on 2026-12-30: the cascade no longer reads a position before the write (TK-404). All went
+#: down by two more when the change log went: ``send`` of this module no longer reads where it
+#: starts, and the write call no longer inserts its rows into the log.
 STATEMENTS = {
-    'one person, many documents': [31, 40],
-    'one document of a group with many': [39, 42],
-    'many people on one document': [32, 40],
-    'a folder that leads to many documents': [46, 52],
-    'many pages below one': [50, 50],
+    'one person, many documents': [29, 38],
+    'one document of a group with many': [37, 40],
+    'many people on one document': [30, 38],
+    'a folder that leads to many documents': [44, 50],
+    'many pages below one': [48, 48],
 }

@@ -33,12 +33,11 @@ from zanzibar.graphindex import Node, WildcardIndex, invariants
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import analyze_table
 from zanzibar.graphindex.id_map import complete_id_map, restart_id_map
-from zanzibar.graphindex.invariants import raise_post_commit_violation
+from zanzibar.graphindex.invariants import note_built, raise_post_commit_violation
 from zanzibar.graphindex.models import IndexEntity, Residue
 from zanzibar.graphindex.pairstore import delete_row_form
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.models import PAIR_TABLE_PREFIX, RESIDUE_SET_TABLES
-from zanzibar.graphindex.outbox import outbox_watermark, write_snapshot_marker
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.schema import Entity, RelationalTriple, RuleSet
@@ -47,7 +46,7 @@ from zanzibar.schema.errors import ZanzibarError
 from .apply import ensure_cursor, _norm
 from .models import IndexCursor
 from .schema_io import (TablesNotCreated, _persisted_schema_parse, ensure_schema,
-                        load_schema, missing_tables, open_graph_index, _old_outbox_head)
+                        load_schema, missing_tables, open_graph_index)
 from .source import _require_clean_session, lock_source, log_watermark, refuse_autocommit
 from zanzibar.schema import validate_store_id
 from zanzibar.schema.argcheck import require_bool, require_session
@@ -237,7 +236,7 @@ def _build_index(session: Session, source_store_id: str, *,
         widx, ruleset = open_graph_index(session, index_store_id, ruleset=boot_ruleset)
         due = _whole_check_due(session, index_store_id, paranoia)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
-                                   ruleset, bulk=bulk, replaces=False)
+                                   ruleset, bulk=bulk)
         _require_quiescent(session, source_store_id, watermark, 'build_index')
         if due:
             _check_built(session, index_store_id, ruleset)
@@ -279,11 +278,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
     marker. The names are numbered afresh too, so with ``join_allowed`` a bitmap that
     ``Store.lookup_bitmap`` gave before the rebuild matches no row: look up again. The cursor
     row is reused, not recreated, and ``Store`` reads it as stored, so other instances see the
-    rebuild on their next read, as far as their transaction can see it. ``DeltaOutbox`` is left alone: its ids are a consumer cursor domain
-    (see ``zanzibar.graphindex.outbox.prune_outbox`` for why emptying it is unsafe on SQLite),
-    the old rows are drained, and the build appends above them. It does not list the pairs it
-    threw away, so anything of yours that follows the outbox gets ``SnapshotRequired`` at its
-    next read and must take a new copy.
+    rebuild on their next read, as far as their transaction can see it.
 
     **A rebuild that fails before its commit changes nothing**: the old index and its stall
     marker survive, so a rebuild that cannot succeed (the snapshot still overflows, a
@@ -341,7 +336,7 @@ def rebuild_index(session: Session, source_store_id: str, *,
 
         due = _whole_check_due(session, index_store_id, None)
         constructor = _materialise(session, source_store_id, index_store_id, widx,
-                                   ruleset, bulk=bulk, replaces=True)
+                                   ruleset, bulk=bulk)
         _require_quiescent(session, source_store_id, watermark, 'rebuild_index')
         if due:
             _check_built(session, index_store_id, ruleset)
@@ -388,24 +383,13 @@ def _count_tables(session: Session) -> None:
 
 
 def _materialise(session: Session, source_store_id: str, index_store_id: str,
-                 widx: WildcardIndex, ruleset: RuleSet, *, bulk: bool,
-                 replaces: bool) -> str:
+                 widx: WildcardIndex, ruleset: RuleSet, *, bulk: bool) -> str:
     """Load the source snapshot into an EMPTY index store; return which constructor
     ran (``BuildReport.constructor``). Shared by ``build_index`` and ``rebuild_index``
-    so the two cannot drift on what they admit. ``replaces``: an index was there before."""
+    so the two cannot drift on what they admit."""
     # Every build numbers the names afresh, under a new generation: bitmaps made before it are
     # refused by the join, and whatever was wrong with the old map is gone.
     restart_id_map(widx.idx)
-    # A consumer of the 0.1.x outbox holds a position in it: the marker goes above the old head,
-    # so that it gets SnapshotRequired here and not silence (TK-372 step S8).
-    old_head = _old_outbox_head(session)
-    if old_head or (not bulk and (replaces or outbox_watermark(session, index_store_id))):
-        # A rebuild through the incremental constructor lists what it adds, not what was
-        # thrown away. Without the marker an outbox reader would keep every pair the
-        # rebuild dropped, a revoked one included. ``bulk_build`` writes its own. An empty
-        # outbox does not mean that nobody follows it: its rows may have been deleted by
-        # hand. Only a first build into an empty outbox needs none: its stream is complete.
-        write_snapshot_marker(session, index_store_id, past=old_head)
     if bulk:
         # The final state at once, derived relations included, so no backfill() here.
         bulk_build(session, source_store_id, index_store_id, ruleset,
@@ -447,6 +431,7 @@ def _materialise(session: Session, source_store_id: str, index_store_id: str,
             if proc is not None:
                 proc.backfill()
             widx.idx.cascade_hears = hears          # the caller is handed this index
+            note_built(session, index_store_id)
         constructor = 'incremental'
     # Bulk nodes pass by ``ReachabilityIndex.node``, which numbers the incremental ones.
     complete_id_map(widx.idx, bulk_loaded=True)

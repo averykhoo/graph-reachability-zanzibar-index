@@ -64,7 +64,7 @@ from sqlmodel import Session, SQLModel, create_engine, select  # noqa: E402
 from zanzibar.store import build_index, save_schema  # noqa: E402
 from zanzibar.store.models import TupleLog  # noqa: E402
 from zanzibar.graphindex.core import ReachabilityIndex  # noqa: E402
-from zanzibar.graphindex.models import DeltaOutbox, Node  # noqa: E402
+from zanzibar.graphindex.models import Node  # noqa: E402
 from zanzibar.graphindex.pairstore import stored_pairs  # noqa: E402
 from zanzibar.graphindex.overlay import Overlay  # noqa: E402
 from zanzibar.setengine.models import RelationTuple  # noqa: E402
@@ -248,7 +248,6 @@ def instrument(cs, session: Session, ph: Phases):
     undo.append(ph.wrap(Overlay, 'change_block', 'batch_s'))
     if hasattr(ReachabilityIndex, '_closure_region_counts'):  # TK158
         undo.append(ph.wrap(ReachabilityIndex, '_closure_region_counts', 'region_count_s'))
-    undo.append(ph.wrap(Overlay, '_send_flips', 'outbox_insert_s'))
     # ORM flush (the INSERT/DELETE of the closure rows) via session events
     st = {}
 
@@ -439,7 +438,7 @@ def run_point(args) -> dict:
         rec['setup_open_s'] = round(time.perf_counter() - t0, 2)
         rec['cap'] = cs.widx.idx.max_closure_fanout
 
-        edges0, out0, nodes0 = count_pairs(session), count(session, DeltaOutbox), count(session, Node)
+        edges0, nodes0 = count_pairs(session), count(session, Node)
         bytes0 = db_bytes(session, db_path)
         rec['edges_before'], rec['nodes_before'], rec['bytes_before'] = edges0, nodes0, bytes0
         rec['check_before_us'], ans0 = check_us(cs, probe)
@@ -478,10 +477,9 @@ def run_point(args) -> dict:
         rec['write_min_avail_mb'] = round(ps.min_avail) if ps.min_avail is not None else None
         rec['refused'] = refused
 
-        edges1, out1 = count_pairs(session), count(session, DeltaOutbox)
+        edges1 = count_pairs(session)
         bytes1 = db_bytes(session, db_path)
         rec['edge_rows_added'] = edges1 - edges0
-        rec['outbox_rows_added'] = out1 - out0
         rec['bytes_added'] = bytes1 - bytes0
         rec['check_after_us'], ans1 = check_us(cs, probe)
         if refused is None and not ans1:
@@ -510,7 +508,6 @@ def run_point(args) -> dict:
             if refused2 is None:
                 raise AssertionError('second identical write was admitted')
             rec['edge_rows_added_2'] = count_pairs(session) - edges0
-            rec['outbox_rows_added_2'] = count(session, DeltaOutbox) - out0
 
         if refused is None:
             gc.collect()
@@ -614,9 +611,9 @@ def report(args) -> None:
         return '-' if x is None else (f'{x:,.{nd}f}' if isinstance(x, float) else f'{x:,}')
 
     print('| backend | shape | N | mode | paranoia | reps | write s | expand s | ORM flush s '
-          '| closure rows | outbox rows | MB added | us/row | peak delta MB | KB/row RAM '
+          '| closure rows | MB added | us/row | peak delta MB | KB/row RAM '
           '| remove s | check us before/after | load: py procs, CPU% |')
-    print('|' + '---|' * 18)
+    print('|' + '---|' * 17)
     order = {'userset': 0, 'object': 1, 'product': 2}
     for k in sorted(groups, key=lambda k: (k[0], k[3], k[4] != 'off', k[4], k[2], order.get(k[1], 9))):
         rs = groups[k]
@@ -629,7 +626,7 @@ def report(args) -> None:
         print(f"| {k[0]} | {k[1]} | {k[2]:,} | {k[3]} | {k[4]} | {len(rs)} | {f(w, 2)} "
               f"| {f(med(rs, 'expand_s', 'write_phases'), 2)} "
               f"| {f(med(rs, 'orm_flush_s', 'write_phases'), 2)} "
-              f"| {f(rows)} | {f(med(rs, 'outbox_rows_added'))} "
+              f"| {f(rows)} "
               f"| {f(mb / 1e6 if mb is not None else None)} "
               f"| {f(1e6 * w / rows if w and rows else None)} | {f(pk, 0)} "
               f"| {f(1024 * pk / rows if pk and rows else None, 2)} "

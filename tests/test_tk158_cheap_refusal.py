@@ -21,7 +21,7 @@ reasons this module pins away:
 What must NOT change: the refusal is atomic across the log, the set engine and the index
 (CLAUDE.md, the fan-out knob). Test 1 compares the live evaluator against a FRESH engine
 rebuilt from the database -- membership, interner refcounts, population masks, the
-flow graph -- and the index/log/outbox rows against a snapshot, for the three TK112
+flow graph -- and the index and log rows against a snapshot, for the three TK112
 witnesses (``unban`` is a REMOVE, so it exercises the inverse ADD) plus a plain union
 schema whose flow graph is non-trivial.
 
@@ -88,7 +88,7 @@ from tests.dbengine import shared_engine
 from zanzibar.graphindex.pairfacts import SetPairs
 from zanzibar.graphindex import ReachabilityIndex, IndexStore, stored_pairs
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.models import DeltaOutbox, Node
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.pairstore import iter_pairs
 import zanzibar.graphindex.core as core
 from zanzibar.schema import ClosureFanoutExceeded, PathCountExceeded
@@ -233,11 +233,10 @@ def _assert_equals_fresh_rebuild(cs: Store, label: str = 'evaluator'):
 
 def _db_rows(session):
     edges = frozenset(iter_pairs(session, 's'))
-    outbox = session.exec(select(func.count()).select_from(DeltaOutbox)).one()
     log = frozenset(session.exec(select(TupleLog.id, TupleLog.op, TupleLog.subject_name,
                                         TupleLog.relation, TupleLog.object_name)).all())
     nodes = session.exec(select(func.count()).select_from(Node)).one()
-    return edges, outbox, log, nodes
+    return edges, log, nodes
 
 
 def _built_store(tmp_path, case, name='tk158.db'):
@@ -292,7 +291,7 @@ def test_refusal_leaves_evaluator_equal_to_a_fresh_rebuild(tmp_path, case, rebui
         _assert_equals_fresh_rebuild(cs)
         assert cs.source.evaluator_watermark == cs.watermark() == head, (
             f'evaluator_watermark {cs.source.evaluator_watermark} != log head {head}')
-        assert _db_rows(session) == rows_before    # pairs, outbox, log, nodes
+        assert _db_rows(session) == rows_before    # pairs, log, nodes
         for q in _grid(schema):
             want = oracle.check(*q)
             assert cs.source.check(*q) is want, q

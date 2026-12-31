@@ -39,7 +39,6 @@ signatures and every option, see [the reference](../reference/index.md).
 **Maintain a running store**
 
 - [Recover a stalled index](stall-recovery.md): clear a row the index cannot apply.
-- [Prune the change outbox](prune-outbox.md): stop the outbox table growing.
 - [Upgrade from 0.0.x to 0.1](upgrade-0.1.md): renamed names and changed answers.
 
 ```{toctree}
@@ -61,6 +60,5 @@ runtime-checks
 fanout-cap
 errors
 stall-recovery
-prune-outbox
 upgrade-0.1
 ```

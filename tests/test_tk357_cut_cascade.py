@@ -82,7 +82,6 @@ from zanzibar import (AdmissionRejected, CascadeNotRun, ClosureFanoutExceeded,
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex, core, overlay, unheard
 from zanzibar.graphindex.cascade_mark import BUMPED_KEY, _cascade_check_waived, kept_bumps
 from zanzibar.graphindex.invariants import InvariantViolation
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 from zanzibar.store import Store, TupleSource, advance_index, ensure_cursor, save_schema
@@ -179,11 +178,10 @@ class World:
         self.s.add(IndexStore(id=self.store_id))
         self.s.commit()
         self.fresh()
-        wm = outbox_watermark(self.s, self.store_id)
         for tup in tuples:
             self.apply('add', tup)
         if self.pr:
-            self.pr.run_cascade(wm)
+            self.pr.run_cascade()
         self.s.commit()
         return self
 
@@ -250,65 +248,62 @@ def test_the_world():
 def _revoke(world, cap=2):
     """The revocation, its cascade still owed. A cap of 2 refuses the cascade part way."""
     world.fresh(cap)
-    wm = outbox_watermark(world.s, world.store_id)
     world.apply('remove', EXEMPT)
-    return wm
 
 
 def _refused_cascade(world):
     world.open()
-    wm = _revoke(world)
+    _revoke(world)
     with pytest.raises(ClosureFanoutExceeded):
-        world.pr.run_cascade(wm)
-    return wm
+        world.pr.run_cascade()
 
 
 def _raise_cap(world):
     world.wx.idx.max_closure_fanout = 0
 
 
-def _again(world, wm):
-    world.pr.run_cascade(wm)
+def _again(world):
+    world.pr.run_cascade()
 
 
-def _cap_raised(world, wm):
+def _cap_raised(world):
     _raise_cap(world)
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
 
 
-def _new_processor(world, wm):
+def _new_processor(world):
     _raise_cap(world)
-    DeltaProcessor(world.wx, world.rules.compiled).run_cascade(wm)
+    DeltaProcessor(world.wx, world.rules.compiled).run_cascade()
 
 
-def _backfill(world, wm):
+def _backfill(world):
     _raise_cap(world)
     world.pr.backfill()
 
 
-def _grants_removed_first(world, wm):
+def _grants_removed_first(world):
     for g in 'abc':
         world.apply('remove', (f'{DOC}#e', 'member', f'group:{g}'))
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
 
 
-def _nothing(world, wm):
+def _nothing(world):
     pass
 
 
 @pytest.mark.parametrize('then', [_again, _cap_raised, _new_processor, _backfill,
                                   _grants_removed_first, _nothing])
 def test_nothing_after_a_refused_cascade_is_committed(world, then):
-    wm = _refused_cascade(world)
+    _refused_cascade(world)
     with pytest.raises((InterruptedWrite, CascadeNotRun)):
-        then(world, wm)
+        then(world)
         world.s.commit()
     with pytest.raises((InterruptedWrite, CascadeNotRun)):
         world.s.commit()
     world.s.rollback()
     assert world.answers() == BEFORE
-    wm = _revoke(world, cap=0)                                  # the way out: make it again
-    world.pr.run_cascade(wm)
+    _revoke(world, cap=0)                                  # the way out: make it again
+    world.pr.run_cascade()
     world.s.commit()
     assert world.answers() == AFTER
     world.audit()
@@ -318,17 +313,16 @@ def test_nothing_after_a_refused_cascade_is_committed(world, then):
 def test_a_savepoint_rollback_clears_the_refusal(world, taken):
     world.open()
     world.fresh(2)
-    wm = outbox_watermark(world.s, world.store_id)
     savepoint = world.s.begin_nested() if taken == 'before the write' else None
     world.apply('remove', EXEMPT)
     savepoint = savepoint or world.s.begin_nested()
     with pytest.raises(ClosureFanoutExceeded):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     savepoint.rollback()
     _raise_cap(world)
     if taken == 'before the write':
         world.apply('remove', EXEMPT)
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
     world.s.commit()
     assert world.answers() == AFTER
     world.audit()
@@ -337,15 +331,15 @@ def test_a_savepoint_rollback_clears_the_refusal(world, taken):
 def test_a_refusal_by_the_fixpoint_tier_is_kept(world, monkeypatch):
     """The check after the cascade is inside the same guard."""
     world.open()
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
 
     def stale():
         raise RuntimeError('stale')
     monkeypatch.setattr(world.pr, '_check_cascade_fixpoint', stale)
     with pytest.raises(RuntimeError, match='stale'):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
 
 
 DIRECT = {
@@ -359,7 +353,7 @@ DIRECT = {
 def test_a_direct_call_that_raised_after_it_wrote_refuses_the_commit(world, call, monkeypatch):
     """Sabotage: see S6, S7 and S12 in the module docstring."""
     world.open()
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
     record = world.pr._record_answers
 
     def busy(*args):
@@ -370,7 +364,7 @@ def test_a_direct_call_that_raised_after_it_wrote_refuses_the_commit(world, call
         DIRECT[call](world.pr)
     monkeypatch.undo()
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
 
 
 # A tainted relation that reads itself: the cascade empties its keys before it solves them.
@@ -388,7 +382,6 @@ type doc
 def test_a_refusal_after_a_recursive_relation_was_emptied_is_kept(world, monkeypatch):
     world.open(RECURSIVE, [(ALICE, 'viewer', 'doc:0'), ('doc:0', 'parent', DOC),
                            (DOC, 'parent', 'doc:0')], ('viewer',))
-    wm = outbox_watermark(world.s, world.store_id)
     world.apply('add', (ALICE, 'banned', 'doc:0'))
 
     emptied = []
@@ -402,10 +395,10 @@ def test_a_refusal_after_a_recursive_relation_was_emptied_is_kept(world, monkeyp
                         lambda key: emptied.append(key) or clear(key))
     monkeypatch.setattr(world.pr, '_record_answers', busy)
     with pytest.raises(RuntimeError, match='busy'):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     monkeypatch.undo()
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
 
 
 @pytest.mark.parametrize('cut', ['_write_derived_people', '_record_answers'],
@@ -440,15 +433,15 @@ def test_what_changed_nothing_is_not_refused(world, monkeypatch):
     with pytest.raises(KeyError):
         world.pr.reconcile('doc', 'nothing', '1')
     world.s.commit()
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
     def busy(self):
         raise RuntimeError('busy')                  # before anything is taken
     with monkeypatch.context() as patch, pytest.raises(RuntimeError, match='busy'):
         patch.setattr(overlay.Overlay, 'hear', busy)
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     with pytest.raises(CascadeNotRun):                  # still owed, and can still be run
         world.s.commit()
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
     world.s.commit()
     assert world.answers() == AFTER
 
@@ -494,19 +487,18 @@ FULL = os.environ.get('ZANZIBAR_TK357_FULL') == '1'
 LOWER = ('doc', 'lower', '1')
 #: the call that is cut, after the revocation and before "run the cascade and commit"
 CUT_CALLS = {
-    'run_cascade': lambda world, wm: world.pr.run_cascade(wm),
-    'reconcile': lambda world, wm: world.pr.reconcile(*LOWER),
-    'reconcile_subjects': lambda world, wm: world.pr.reconcile_subjects(
+    'run_cascade': lambda world: world.pr.run_cascade(),
+    'reconcile': lambda world: world.pr.reconcile(*LOWER),
+    'reconcile_subjects': lambda world: world.pr.reconcile_subjects(
         *LOWER, [('...', 'user', 'alice')]),
-    'backfill': lambda world, wm: world.pr.backfill(),
+    'backfill': lambda world: world.pr.backfill(),
 }
 
 
 def _restore(world):
     world.fresh()
-    wm = outbox_watermark(world.s, world.store_id)
     world.apply('add', EXEMPT)
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
     world.s.commit()
 
 
@@ -538,9 +530,9 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
     at = 1 - step
     while True:
         at += step
-        wm = _revoke(world, cap=0)
+        _revoke(world, cap=0)
         BEFORE_THE_CUT.get(call, lambda world: None)(world)
-        if not _by_line(lambda wm=wm: CUT_CALLS[call](world, wm), at, CUT_FILES[files],
+        if not _by_line(lambda: CUT_CALLS[call](world), at, CUT_FILES[files],
                         SPARE):
             world.s.rollback()
             break
@@ -548,7 +540,7 @@ def test_cut_at_every_line_then_cascade_and_commit(world, call, files, new):
         if new or not call.startswith('run_cascade'):
             world.pr = DeltaProcessor(world.wx, world.rules.compiled)
         try:
-            world.pr.run_cascade(wm)
+            world.pr.run_cascade()
             world.s.commit()
         except (InterruptedWrite, CascadeNotRun, InvariantViolation):
             world.s.rollback()
@@ -583,8 +575,8 @@ def test_cut_a_cascade_of_a_rolled_back_savepoint(world, cut_in):
     at = 0
     while True:
         at += 1
-        wm = _revoke(world, cap=0)
-        run = lambda wm=wm: world.pr.run_cascade(wm)  # noqa: E731
+        _revoke(world, cap=0)
+        run = lambda: world.pr.run_cascade()  # noqa: E731
         sp = world.s.begin_nested()
         if cut_in == 'the savepoint':
             cut = _by_line(run, at, CUT_FILES['unheard'], SPARE)
@@ -597,7 +589,7 @@ def test_cut_a_cascade_of_a_rolled_back_savepoint(world, cut_in):
             world.s.rollback()
             break
         try:
-            world.pr.run_cascade(wm)
+            world.pr.run_cascade()
             world.s.commit()
         except (InterruptedWrite, CascadeNotRun):
             assert cut_in != 'the savepoint', at      # its rollback cleared the refusal
@@ -620,56 +612,56 @@ def _other(world):
     return DeltaProcessor(world.wx, world.rules.compiled)
 
 
-def _by_reconcile(world, wm):
+def _by_reconcile(world):
     world.pr.reconcile(*LOWER)
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
 
 
-def _by_reconcile_subject(world, wm):
+def _by_reconcile_subject(world):
     world.pr.reconcile_subject(*LOWER, ('...', 'user', 'alice'))
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
 
 
-def _by_reconcile_subjects(world, wm):
+def _by_reconcile_subjects(world):
     world.pr.reconcile_subjects(*LOWER, [('...', 'user', 'alice')])
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
 
 
-def _by_audit(world, wm):
+def _by_audit(world):
     with pytest.raises(InvariantViolation, match='I9'):
         world.pr.audit_fixpoint()                       # repairs ``lower``, then raises
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
 
 
-def _rolled_back_cascade(world, wm, inside=lambda world, wm: world.pr.run_cascade(wm)):
+def _rolled_back_cascade(world, inside=lambda world: world.pr.run_cascade()):
     world.pr.reconcile(*LOWER)
     savepoint = world.s.begin_nested()
-    inside(world, wm)
+    inside(world)
     savepoint.rollback()
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
 
 
-def _refused(world, wm):
+def _refused(world):
     world.wx.idx.max_closure_fanout = 2
     with pytest.raises(ClosureFanoutExceeded):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
 
 
-def _rolled_back_refusal(world, wm):
+def _rolled_back_refusal(world):
     """The way out that the docs give, after a ``reconcile``."""
-    def refused(world, wm):
-        _refused(world, wm)
+    def refused(world):
+        _refused(world)
 
     world.pr.reconcile(*LOWER)
     savepoint = world.s.begin_nested()
-    refused(world, wm)
+    refused(world)
     savepoint.rollback()
     _raise_cap(world)
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
 
 
-def _rolled_back_backfill(world, wm):
-    _rolled_back_cascade(world, wm, lambda world, wm: world.pr.backfill())
+def _rolled_back_backfill(world):
+    _rolled_back_cascade(world, lambda world: world.pr.backfill())
 
 
 @pytest.mark.parametrize('route', [
@@ -680,8 +672,8 @@ def test_the_dependents_of_a_direct_call_are_not_forgotten(world, route):
 
     Sabotage: see R1 to R3 in the module docstring."""
     world.open()
-    wm = _revoke(world, cap=0)
-    route(world, wm)
+    _revoke(world, cap=0)
+    route(world)
     world.s.commit()
     assert world.answers() == AFTER
     world.audit()
@@ -692,17 +684,17 @@ def test_the_kept_rechecks_end_with_the_transaction(world, end):
     """Sabotage: see K1 to K4 in the module docstring."""
     world.open()
     assert not world.s.info.get(BUMPED_KEY)              # a cascade's own bumps are not kept
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
     world.pr.backfill()                                  # nor a backfill's
     assert not kept_bumps(world.s, world.store_id)
     world.s.rollback()
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
     world.pr.reconcile(*LOWER)
     assert set(kept_bumps(world.s, world.store_id)) == {('doc', 'lower', '1')}
     assert not kept_bumps(world.s, 'another store')
     assert not kept_bumps(world.session(), world.store_id)       # nor another session
     if end == 'commit':
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
         assert kept_bumps(world.s, world.store_id)               # a savepoint may undo it
         world.s.commit()
     else:
@@ -832,25 +824,23 @@ HALF = {'editor': True, 'viewer': False, 'can': True}       # neither with the t
 
 def _fanned(world):
     world.open(FANNED, HELD, ('editor', 'viewer', 'can'))
-    return outbox_watermark(world.s, world.store_id)
 
 
 def _refused_on_the_second_edge(world):
     """``editor`` is written, the ``viewer`` edge is refused, ``can`` never loses its alice."""
-    wm = _fanned(world)
+    _fanned(world)
     edges = list(world.edges((ALICE, 'editor', DOC)))
     assert [e[3] for e in edges] == ['editor', 'viewer', 'can.1']
     world.wx.idx.max_closure_fanout = 2
     with pytest.raises(ClosureFanoutExceeded):
         world.apply('add', (ALICE, 'editor', DOC))
     _raise_cap(world)
-    return wm
 
 
 def test_a_tuple_refused_on_a_later_edge_is_not_committed_half(world):
-    wm = _refused_on_the_second_edge(world)
+    _refused_on_the_second_edge(world)
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     with pytest.raises((InterruptedWrite, CascadeNotRun)):
         world.s.commit()
 
@@ -859,13 +849,12 @@ def test_a_path_count_refusal_on_a_later_edge_is_refused_too(world, monkeypatch)
     """The other size limit. Alice is already a ``viewer``, so the tuple's second edge would
     count a second path. Sabotage: see S15."""
     world.open(FANNED, [*HELD, (ALICE, 'viewer', DOC)], ('editor', 'viewer', 'can'))
-    wm = outbox_watermark(world.s, world.store_id)
     monkeypatch.setattr(core, 'MAX_PATH_COUNT', 1)
     with pytest.raises(PathCountExceeded):
         world.apply('add', (ALICE, 'editor', DOC))
     monkeypatch.undo()
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
 
 
 def test_advance_index_cut_while_it_makes_nodes_refuses_the_commit(world, monkeypatch):
@@ -883,14 +872,14 @@ def test_advance_index_cut_while_it_makes_nodes_refuses_the_commit(world, monkey
 
 
 def test_a_savepoint_per_tuple_is_the_way_on(world):
-    wm = _fanned(world)
+    _fanned(world)
     world.apply('add', ('user:bob', 'can', DOC))
     savepoint = world.s.begin_nested()
     world.wx.idx.max_closure_fanout = 2
     with pytest.raises(ClosureFanoutExceeded):
         world.apply('add', (ALICE, 'editor', DOC))
     savepoint.rollback()
-    world.pr.run_cascade(wm)                            # the tuples before it are kept
+    world.pr.run_cascade()                            # the tuples before it are kept
     world.s.commit()
     assert world.answers() == {'editor': False, 'viewer': False, 'can': True}
 
@@ -904,12 +893,11 @@ def test_the_limit_a_cycle_refusal_is_the_callers_to_undo(world):
     world.open(LOOPED, base, ('editor', 'viewer'))
     edges = list(world.edges((GROUP, 'editor', DOC)))
     assert [e[3] for e in edges] == ['editor', 'viewer']
-    wm = outbox_watermark(world.s, world.store_id)
     world.wx.add_tuple(*edges[0])
     with pytest.raises(AdmissionRejected, match='cycle'):
         world.wx.add_tuple(*edges[1])
     if world.pr:
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     world.s.commit()
     assert _oracle(LOOPED, base, ('editor',)) == {'editor': False}
     assert world.answers()['editor'] is True                # half of a refused tuple
@@ -949,8 +937,8 @@ def _no_refusal(monkeypatch):
 
 def test_sabotage_without_the_refusal_a_revoked_user_stays_allowed(world, monkeypatch):
     _no_refusal(monkeypatch)
-    wm = _refused_cascade(world)
-    _cap_raised(world, wm)
+    _refused_cascade(world)
+    _cap_raised(world)
     world.s.commit()
     assert world.answers() == {'lower': True, 'e': False, 'z': True}      # z: STALE ALLOW
 
@@ -970,8 +958,8 @@ def test_sabotage_without_the_refusal_a_batch_is_applied_twice(world, monkeypatc
 
 def test_sabotage_without_the_refusal_half_a_tuple_is_stored(world, monkeypatch):
     _no_refusal(monkeypatch)
-    wm = _refused_on_the_second_edge(world)
-    world.pr.run_cascade(wm)
+    _refused_on_the_second_edge(world)
+    world.pr.run_cascade()
     world.s.commit()
     assert world.answers() == HALF                              # an editor, and still ``can``
 
@@ -991,11 +979,10 @@ def _ask(world, user, relation, name='1'):
 
 def test_the_rechecks_of_two_subjects_of_one_key_are_both_kept(world):
     world.open(tuples=[*BASE, (BOB, 'direct', DOC), (BOB, 'exempt', DOC)])
-    wm = outbox_watermark(world.s, world.store_id)
     for user in (ALICE, BOB):
         world.apply('remove', (user, 'exempt', DOC))
         world.pr.reconcile_subject(*LOWER, ('...', 'user', user.split(':')[1]))
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
     world.s.commit()
     assert [_ask(world, user, 'z') for user in (ALICE, BOB)] == [False, False]
 
@@ -1003,12 +990,11 @@ def test_the_rechecks_of_two_subjects_of_one_key_are_both_kept(world):
 def test_kept_rechecks_reach_a_processor_that_has_its_own(world):
     world.open(tuples=[*BASE, ('user:*', 'lower', 'doc:2'), (BOB, 'direct', 'doc:2'),
                        (BOB, 'exempt', 'doc:2')])
-    wm = outbox_watermark(world.s, world.store_id)
     world.apply('remove', EXEMPT)
     world.apply('remove', (BOB, 'exempt', 'doc:2'))
     world.pr.reconcile(*LOWER)
     _other(world).reconcile('doc', 'lower', '2')
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
     world.s.commit()
     assert not _ask(world, ALICE, 'z') and not _ask(world, BOB, 'z', '2')
 
@@ -1016,10 +1002,9 @@ def test_kept_rechecks_reach_a_processor_that_has_its_own(world):
 def test_a_recheck_for_everyone_is_kept(world):
     base = [(ALICE, 'direct', DOC)]
     world.open(tuples=base)
-    wm = outbox_watermark(world.s, world.store_id)
     world.apply('add', ('user:*', 'lower', DOC))                    # the stars change
     world.pr.reconcile(*LOWER)
-    _other(world).run_cascade(wm)
+    _other(world).run_cascade()
     world.s.commit()
     assert world.answers() == _oracle(DSL, [*base, ('user:*', 'lower', DOC)])
 
@@ -1039,14 +1024,14 @@ def test_rechecks_kept_with_nothing_owed_end_with_the_transaction(world):
 
 def test_a_refusal_inside_a_savepoint_that_is_released_stands(world):
     world.open()
-    wm = _revoke(world, cap=2)
+    _revoke(world, cap=2)
     sp = world.s.begin_nested()
     with pytest.raises(ClosureFanoutExceeded):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     sp.commit()
     _raise_cap(world)
     with pytest.raises(InterruptedWrite):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
         world.s.commit()
 
 
@@ -1076,11 +1061,11 @@ BLOCKS_BASE = [*(t for t in BASE if '#e' not in t[0]),
 def _refused_in_blocks(world):
     """The refusal comes out of the block writer; new index objects, the cascade, a commit."""
     world.open(BLOCKS_DSL, BLOCKS_BASE, BLOCKS_RELATIONS)
-    wm = _revoke(world)
+    _revoke(world)
     with pytest.raises(ClosureFanoutExceeded):
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     world.fresh()
-    world.pr.run_cascade(wm)
+    world.pr.run_cascade()
     world.s.commit()
 
 
@@ -1104,7 +1089,7 @@ def test_sabotage_uncounted_changes_commit_a_stale_allow(world, monkeypatch):
 
 #: methods that change the containers because they have written, or given up, what waits
 _AFTER_SENDING = {'__init__', 'send', '_send_edges', '_send_records', '_send_nodes',
-                  '_insert_edges', '_send_flips', 'forget', 'drop'}
+                  '_insert_edges', '_feed', 'forget', 'drop'}
 
 
 def _uncounted(source):
@@ -1159,13 +1144,13 @@ def _savepoint_inside_an_open_call(world):
     """The revocation, a cascade under a savepoint that is sent and rolled back, the cascade
     again: the open call still holds what the savepoint undid."""
     world.open(tuples=BASE[:3])
-    wm = _revoke(world, cap=0)
+    _revoke(world, cap=0)
     with world.wx.idx._write_call() as m:
         sp = world.s.begin_nested()
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
         m.send()
         sp.rollback()
-        world.pr.run_cascade(wm)
+        world.pr.run_cascade()
     world.s.commit()
 
 

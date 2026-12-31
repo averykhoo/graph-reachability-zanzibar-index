@@ -157,11 +157,11 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 ```{eval-rst}
 .. autoclass:: zanzibar.graphindex.DeltaProcessor
 
-   .. py:method:: run_cascade(txn_start_watermark=None) -> None
+   .. py:method:: run_cascade() -> None
 
       Bring every ``and`` / ``but not`` relation up to date with the edge writes made in
-      this transaction through this ``Session``. It keeps what they changed in memory and does
-      not read the outbox; ``txn_start_watermark`` is accepted and ignored. Call it in the same transaction, after the writes and before
+      this transaction through this ``Session``. It keeps what they changed in memory, for the
+      transaction only. Call it in the same transaction, after the writes and before
       the commit. If the transaction wrote to the index and neither ``run_cascade`` nor
       ``backfill`` ran after that write, the commit raises :py:exc:`zanzibar.CascadeNotRun`; that check
       shows a cascade was called. What an earlier transaction committed without one is not
@@ -171,30 +171,6 @@ subject such as a user, or the relation of a userset subject (`"member"` for
 
       Rebuild every derived relation from the edges already stored. Idempotent; use it
       to bootstrap a processor on an existing index, or to repair derived state.
-```
-
-## Outbox retention
-
-Every change in reachability writes a row to the `zanzibar_delta_outbox_v2` table, for code
-that follows the index. Nothing deletes those rows for you. A build of the whole index in one
-step writes one `SNAPSHOT` row instead.
-
-```{eval-rst}
-.. autofunction:: zanzibar.graphindex.outbox_watermark
-```
-
-```{eval-rst}
-.. py:function:: prune_outbox(session, store_id, before_watermark) -> int
-
-   Delete this store's outbox rows with an id at or below ``before_watermark``, and
-   return how many were deleted. Pass the lowest outbox position any reader of the
-   outbox still needs; with one synchronous cascade per write, that is
-   :py:func:`outbox_watermark` read after the last commit. Rows above
-   ``before_watermark`` are never touched. The newest row is always kept, so outbox ids
-   keep increasing and :py:func:`outbox_watermark` returns the same value after a prune.
-   The newest ``SNAPSHOT`` row is kept too.
-   A negative ``before_watermark`` raises :py:exc:`ValueError`. The library never calls
-   this. It does not commit: run it in its own transaction and commit.
 ```
 
 ## Reading the stored pairs
@@ -207,11 +183,9 @@ After reading, commit or roll back: the reader never ends your transaction. Neve
 (PostgreSQL writers also wait).
 
 To copy a store, use a session of its own, at REPEATABLE READ on PostgreSQL: no lock is taken,
-so writers carry on, and `outbox_watermark` read in the same transaction is of the same
-snapshot. At READ COMMITTED the store's index writers wait until the transaction ends, so
+so writers carry on. At READ COMMITTED the store's index writers wait until the transaction ends, so
 keep that for a small store or for reading your own writes, and do not write afterwards in the
-same transaction. [Prune the change outbox](../../how-to/prune-outbox.md) has an example that
-copies the pairs and then follows the changes.
+same transaction.
 
 ```{eval-rst}
 .. autofunction:: zanzibar.graphindex.stored_pairs

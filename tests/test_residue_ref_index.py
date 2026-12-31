@@ -28,7 +28,6 @@ from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants
                                  check_residue_hygiene)
 from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.models import Node, Residue, ResidueBySubject
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.wildcard_helpers import make_wildcard_index
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
@@ -81,14 +80,13 @@ class _Harness:
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
 
     def apply(self, raw, op):
-        wm = outbox_watermark(self.session, self.store_id)
         sp = Ellipsis if raw[0] == '...' else raw[0]
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         fn = self.widx.add_tuple if op == 'add' else self.widx.remove_tuple
         for d in self.rs.apply(triple):
             fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-        self.proc.run_cascade(wm)
+        self.proc.run_cascade()
         self.session.commit()
 
     def seed(self):

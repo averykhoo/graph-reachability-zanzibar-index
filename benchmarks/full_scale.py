@@ -522,10 +522,6 @@ class Engine:
     def write(self, op: str, raw: tuple) -> int:
         return (self.store.add_tuple if op == 'add' else self.store.remove_tuple)(*raw)
 
-    def pairs(self, mark: int | None = None) -> int | None:
-        """Pairs of the closure changed since ``mark`` (None: the mark itself). Only the graph index has any."""
-        return None
-
     def behind(self, token: int) -> str | None:
         """What of the engine's stored form does not hold the write ``token`` yet."""
         return None
@@ -627,14 +623,6 @@ class GraphSide(Engine):
     def build(session):
         from zanzibar.store import build as store_build
         return f'build_index, {store_build.build_index(session, STORE).constructor}'
-
-    def pairs(self, mark=None):
-        from sqlalchemy import func, select
-        from zanzibar.graphindex.outbox import DeltaOutbox
-        with self.session.get_bind().connect() as c:
-            if mark is None:
-                return c.execute(select(func.max(DeltaOutbox.id)).where(DeltaOutbox.store_id == STORE)).scalar() or 0
-            return c.execute(select(func.count()).select_from(DeltaOutbox).where(DeltaOutbox.store_id == STORE, DeltaOutbox.id > mark)).scalar_one()
 
     def behind(self, token):
         from zanzibar.store.models import IndexCursor
@@ -1444,18 +1432,17 @@ class Stage:
         slow = was_cut = False
         def record(what: str, runs: list, why: str | None, load: dict) -> dict:
             mean = lambda k: None if not runs or runs[0][k] is None else round(sum(r[k] for r in runs) / len(runs), 6)  # noqa: E731
-            cpu, server, ended = mean(1), mean(4), mean(6)
+            cpu, server, ended = mean(1), mean(3), mean(5)
             figures = latency([r[0] for r in runs])
             if slow:
                 figures.update(p95_ms=None, p99_ms=None)
             return dict(op=f"{what}: {plan['kind']}", kind=plan['kind'], wide=plan['wide'], target=plan['target'], slow=slow, **figures, which='each once',
                         asked=len(plan['reps']), stopped=why, refused=bool(refused) and not was_cut, cut=was_cut, tuples=len(plan['reps'][0]['ops']),
-                        size_p50=percentile([r[3] for r in runs if r[3] is not None], 0.5), size_max=max((r[3] for r in runs if r[3] is not None), default=None),
-                        size_is='pairs of the closure that changed' if self.side is GraphSide else None,
+                        size_p50=None, size_max=None,
                         statements_p50=percentile([r[2] for r in runs], 0.5), statements_max=max((r[2] for r in runs), default=None),
                         client_cpu_ms=None if cpu is None else round(cpu / 1e6, 4), server_cpu_ms=None if server is None else round(server * 1e3, 4),
                         ended_cpu_ms=None if ended is None else round(ended * 1e3, 4),
-                        wal_bytes=mean(5), flips=flips, answers=answers, load=load['load'], others_cores=load['others_cores'], clean=load['clean'],
+                        wal_bytes=mean(4), flips=flips, answers=answers, load=load['load'], others_cores=load['others_cores'], clean=load['clean'],
                         **({'call_mem': call_mem[what]} if what in call_mem else {}))
 
         def tell() -> None:
@@ -1480,7 +1467,7 @@ class Stage:
             states = [ask(rep['probes'])]
             for what, todo in (('insert', ops), ('delete', [('remove' if op == 'add' else 'add', raw) for op, raw in reversed(ops)])):
                 self.at(f"{plan['kind']} {what} {i}")
-                pairs, wal, n0, a = e.pairs(), self.meter.wal(), self.stmts.n, self.meter.snapshot()
+                wal, n0, a = self.meter.wal(), self.stmts.n, self.meter.snapshot()
                 # The first write of the process: its time and its memory are of the same call.
                 first, self.first_write = self.first_write, False
                 if first:
@@ -1521,7 +1508,7 @@ class Stage:
                         keep(what, self.armed(held, t0, t1, None))
                 sent = self.stmts.n - n0
                 cpu = self.meter.share(a, self.meter.snapshot() if a else None)
-                did[what].append((t1 - t0, c1 - c0, sent, None if pairs is None else e.pairs(pairs), serving(cpu), None if wal is None else self.meter.wal() - wal,
+                did[what].append((t1 - t0, c1 - c0, sent, serving(cpu), None if wal is None else self.meter.wal() - wal,
                                   cpu and cpu['ended']))
                 late = self.missing(e, todo, tokens, token)
                 self.expect(not late, 'a write is not all in the database when it returns', kind=plan['kind'], step=what, missing=late)

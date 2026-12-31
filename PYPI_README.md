@@ -100,8 +100,7 @@ The user documentation is at
   and [how correctness is checked](https://averykhoo.github.io/graph-reachability-zanzibar-index/explanation/assurance.html).
 
 Before a first deploy, read the guides to [async mode and freshness tokens](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/async-tokens.html),
-[runtime checks in production](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/runtime-checks.html),
-[pruning the change outbox](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/prune-outbox.html), and the
+[runtime checks in production](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/runtime-checks.html), and the
 [exceptions reference](https://averykhoo.github.io/graph-reachability-zanzibar-index/reference/exceptions.html).
 
 ## License

@@ -4,10 +4,8 @@
 it and writes the tables. The result is what the tuple-by-tuple load writes
 (``build_index(..., bulk=False)``, the reference this is tested against): the same nodes with
 the same reference counts, the same pairs with the same direct and path counts, the same
-residues with their versions and reverse index. Two things differ:
-the ids, and the outbox, which gets ONE ``SNAPSHOT`` row and not a row per pair. Nothing in the
-library reads a build's rows, and an outside reader that starts before the build is refused
-(``SnapshotRequired``) and told to take a snapshot.
+residues with their versions and reverse index. The ids
+differ.
 
 **The order of the writes.** A pair points at two nodes, and what a node row says (its
 reference count) is known only when everything is worked out. So what the builder says waits in a
@@ -48,7 +46,6 @@ from .closure_stream import ClosureBuilder, Fact, IdSet, Planes, everybody
 from .core import load_rows, lock_store_row, reserve_node_ids
 from .invariants import InvariantViolation, note_bulk_load
 from .models import Node, ReachFamily, ReachIn, ReachOut, ReachWhere, Residue
-from .outbox import write_snapshot_marker
 
 if TYPE_CHECKING:
     from zanzibar.schema import SchemaInfo
@@ -430,8 +427,6 @@ def bulk_build(session: Session, source_store_id: str, index_store_id: str,
     # The store's lock first: it steps the change counter, holds other writers off and, on
     # SQLite, takes the write lock. A build of nothing needs it too.
     lock_store_row(session, index_store_id)
-    # A REBUILD to nothing threw a closure away: a follower of the outbox must be told.
-    write_snapshot_marker(session, index_store_id)
     builder = ClosureBuilder(ruleset, schema_info, ops)
     builder.load(_facts(session, source_store_id))
     waiting = _WaitingClosure()

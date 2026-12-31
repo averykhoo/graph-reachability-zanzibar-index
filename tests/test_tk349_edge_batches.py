@@ -1,11 +1,11 @@
-"""The derived edges one object gains or loses are written together: the same state, outbox rows and
+"""The derived edges one object gains or loses are written together: the same state, reported changes and
 refusals as one edge at a time.
 
 The twin is ``OneEdge``, the processor with its one-edge writer (``_write_derived``, which the
 shipped one still uses where a batch is not allowed). Both run the same batches. After each:
-equal refusals (type and text), equal node, edge and residue rows by name, equal outbox rows in
+equal refusals (type and text), equal node, edge and residue rows by name, equal reported changes in
 the SAME ORDER, answers equal to the oracle's. Every world runs at paranoia ``full``, so each
-commit also recomputes the closure and the outbox claims.
+commit also recomputes the closure and checks the reported changes.
 
 SABOTAGES, each the narrowest edit of the shipped code, run on SQLite 2026-12-25 against this
 module; literal pytest totals and the first message ("STORE" is the store's name):
@@ -23,9 +23,7 @@ module; literal pytest totals and the first message ("STORE" is the store's name
   the last new row lost                 19 failed    I13: reference_count 2 != direct-edge degree 1
   the last dead row stays               13 failed    I1: edge references a missing node
   the counts of a kept row stand         4 failed    assert ('rows differ', None) == (None, 'ok')
-  the last outbox row lost              17 failed    closure flip not in the outbox for (4 -> 5)
-  an outbox row without the names       18 failed    I10: outbox row 4 missing denormalized endpoints
-  the direct edge reported first        10 failed    assert ('outbox order differs', None) == (None, 'ok')
+  the direct edge reported first        10 failed    assert ('reported order differs', None) == (None, 'ok')
   the derived flag not set              18 failed    I5: direct edge into derived family lacks the derived flag
   people not counted                    19 failed    I13: reference_count 1 != direct-edge degree 2
   the object counts one edge            17 failed    I13: reference_count 1 != direct-edge degree 3
@@ -61,6 +59,7 @@ import pytest
 from sqlalchemy import event
 from sqlmodel import select
 
+from tests.changes import SEEN
 from tests.cascade_world import World, bare, engine_for
 from tests.one_at_a_time import object_by_object
 from tests.test_matrix import AdmissionRejected
@@ -72,11 +71,12 @@ from zanzibar.graphindex import core, overlay, stored_pairs
 from zanzibar.graphindex.cascade_mark import CascadeNotRun
 from zanzibar.graphindex.invariants import InvariantViolation
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import (ClosureFanoutExceeded, PathCountExceeded, UnsupportedByGraphIndex,
                              parse_openfga_schema)
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 class OneEdge(DeltaProcessor):
     def _write_derived_people(self, people, key, add):
@@ -91,7 +91,7 @@ def _twins(engine, schema=SCHEMA, tag='', paranoia='full'):
 
 def _sent(w, after):
     return [(r.action, r.subject_type, r.subject_name, r.subject_predicate, r.object_type,
-             r.object_name, r.object_predicate) for r in outbox_rows(w.session, w.store_id, after)]
+             r.object_name, r.object_predicate) for r in SEEN.of(w.store_id, after)]
 
 
 def _run(w, *ops):
@@ -105,7 +105,7 @@ def _run(w, *ops):
 
 def _step(new, old, ops, grid, ordered=True):
     """Run ``ops`` in both worlds: ``(what differs or None, the verdict)``."""
-    after = [outbox_watermark(w.session, w.store_id) for w in (new, old)]
+    after = [SEEN.mark() for w in (new, old)]
     verdicts = [_run(w, *ops) for w in (new, old)]
     if verdicts[0] != verdicts[1]:
         return f'verdicts {verdicts}', None
@@ -114,11 +114,12 @@ def _step(new, old, ops, grid, ordered=True):
         return f'{len(allow)} stale ALLOW, {len(deny)} wrong deny', None
     if new.rows() != old.rows():
         return 'rows differ', None
-    sent = [_sent(w, a) for w, a in zip((new, old), after, strict=True)]
+    # a refused write is rolled back: what it had already told the cascade is nothing
+    sent = [_sent(w, a) if verdicts[0] == 'ok' else [] for w, a in zip((new, old), after, strict=True)]
     if Counter(sent[0]) != Counter(sent[1]):
-        return 'outbox rows differ', None
+        return 'reported changes differ', None
     if ordered and sent[0] != sent[1]:
-        return 'outbox order differs', None
+        return 'reported order differs', None
     return None, verdicts[0]
 
 
@@ -231,14 +232,14 @@ type doc
             w.run(*adds(('member', 'group', '*', 'viewer', 'folder', 'f'),
                         *[bare(x, 'viewer', 'doc:z') for x in 'abc']))
             for add in (True, False):
-                last, people = outbox_watermark(w.session, w.store_id), _people(w, 'abc')
+                last, people = SEEN.mark(), _people(w, 'abc')
                 if together:
                     assert w.widx._write_people(people, 'member', 'group', 'g', add)
                 else:
                     for n in people:
                         (w.widx.add_tuple if add else w.widx.remove_tuple)(
                             '...', 'user', n.name, 'member', 'group', 'g')
-                w.proc.run_cascade(last)
+                w.proc.run_cascade()
                 w.session.commit()
                 got.append((w.rows(), _sent(w, last)))
                 assert w.widx.check('...', 'user', 'a', 'viewer', 'folder', 'f') is add
@@ -271,7 +272,7 @@ def test_the_fan_out_cap_bounds_one_edge_not_the_sum(tmp_path):
         differs, verdict = _step(new, old, removes(block), GRID)
         assert differs is None and verdict.startswith(
             'ClosureFanoutExceeded: closure fan-out cap exceeded: this write would add 4 '), verdict
-        assert new.rows() == rows and not _sent(new, outbox_watermark(new.session, 'new'))
+        assert new.rows() == rows and not _sent(new, SEEN.mark())
         _capped(new, old, 4)
         assert _step(new, old, removes(block), GRID) == (None, 'ok')
         _capped(new, old, 1)                                   # a removal is never capped
@@ -287,7 +288,7 @@ def test_the_cap_refuses_before_the_first_write(tmp_path):
         w.run(*adds(*_shared(4), *KEPT))
         people = _people(w, 'abc')
         w.widx.idx.max_closure_fanout = 3
-        rows, last = w.rows(), outbox_watermark(w.session, w.store_id)
+        rows, last = w.rows(), SEEN.mark()
         with pytest.raises(ClosureFanoutExceeded):
             w.proc._write_derived_people(people, ('folder', 'viewer', 'f'), add=True)
         w.session.flush()
@@ -318,7 +319,7 @@ def test_the_path_count_limit_is_asked_before_the_first_write(tmp_path, monkeypa
         assert differs is None and verdict.startswith(
             'PathCountExceeded: path count bound exceeded: this edge would give closure row '
             'user:b -> doc:d#shared.0 3 distinct derivation paths'), verdict
-        rows, last = new.rows(), outbox_watermark(new.session, 'new')
+        rows, last = new.rows(), SEEN.mark()
         with pytest.raises(PathCountExceeded):
             new.proc._write_derived_people(_people(new, 'ab'), ('folder', 'viewer', 'h'), add=True)
         assert new.rows()[1] == rows[1] and not _sent(new, last)
@@ -488,10 +489,11 @@ def test_a_collected_node_is_not_served_again_in_the_same_batch(tmp_path):
                     w.widx.idx.node('...', 'user', x, create_if_missing=False)
 
 
-def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
+def test_a_flip_that_is_not_reported_does_not_commit(tmp_path, monkeypatch):
     """The guard sees no statement on the pair tables: the batch tells it which pairs it
-    changed. SABOTAGE, permanent: with ``note_edge_flips`` doing nothing the lost row goes unseen."""
-    real = overlay.Overlay._send_flips
+    changed. SABOTAGE, permanent: with ``note_edge_flips`` doing nothing the lost one goes
+    unseen."""
+    real = overlay.Overlay._feed
 
     def lose_one(self):
         if self.flips:
@@ -504,11 +506,11 @@ def test_a_flip_without_an_outbox_row_does_not_commit(tmp_path, monkeypatch):
             w.run(*adds(GRANT, *KEPT))
             for ops in (adds(*sees_f('a', 'b')), removes(*sees_f('a', 'b'))):
                 with monkeypatch.context() as m:
-                    m.setattr(overlay.Overlay, '_send_flips', lose_one)
+                    m.setattr(overlay.Overlay, '_feed', lose_one)
                     if not tells:
                         m.setattr(overlay, 'note_edge_flips', lambda *a, **k: None)
                     wrote = _run(w, *ops)
-                assert ('closure flip not in the outbox' in wrote) is tells, wrote
+                assert ('closure flip not reported to the cascade' in wrote) is tells, wrote
                 if tells:
                     assert _run(w, *ops) == 'ok'
 
@@ -552,7 +554,7 @@ def test_many_people_who_go_are_looked_up_together(tmp_path):
             with _statements(engine) as seen:
                 w.run(*removes(IN_O))
             got[n] = len(seen)
-            rows = outbox_rows(w.session, w.store_id, 0)
+            rows = SEEN.of(w.store_id)
             with _statements(engine) as seen, w.widx.idx._write_call():
                 assert keys(rows)
             got['map', n] = len(seen)

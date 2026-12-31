@@ -1,17 +1,9 @@
 import time
-from typing import Any, NamedTuple
+from typing import Any
 from types import EllipsisType
 
 from sqlalchemy import BigInteger, Column, Index, LargeBinary
 from sqlmodel import Field, Relationship, SQLModel, UniqueConstraint
-
-
-class PermissionDelta(NamedTuple):
-    """Represents a discrete change in a computed permission."""
-    store_id: str
-    subject_id: int
-    object_id: int
-    action: str  # "ADDED" or "REMOVED"
 
 
 class IndexStore(SQLModel, table=True):
@@ -214,50 +206,6 @@ class ReachWhere(SQLModel, table=True):
     predicate: str = Field(primary_key=True)
     block: int = _wide_key()
     chunks: int = Field(sa_column=Column(BigInteger, nullable=False))
-
-
-#: ``DeltaOutbox.action`` of the one row that stands for a whole build of the closure. It
-#: names no pair: its node ids are 0 and its endpoint columns are empty.
-OUTBOX_SNAPSHOT = 'SNAPSHOT'
-
-
-class DeltaOutbox(SQLModel, table=True):
-    """The delta stream: every reachability flip inserts a row
-    inside the writing transaction. The autoincrement id is the cursor. The cascade does not
-    read it: it hears the same flips from memory (``unheard.py``). Replayable, and the seam
-    for a future async worker.
-
-    A build of the whole index in one step is the exception: it writes ONE row with the
-    action ``'SNAPSHOT'`` instead of a row per pair. Everything the stream said before that
-    row is void, and what the build stored is not listed, so a reader that starts before it
-    must take a snapshot (``outbox_rows`` and ``drain_deltas`` raise ``SnapshotRequired``).
-
-    Endpoints are denormalized (type/name/predicate captured at emission): implicit-
-    node GC can delete an endpoint's node row inside the same transaction, and the
-    processor must still be able to map the flip to its derived key.
-    """
-    # Provenance (moved out of the docstring, TK123 item 14): see docs/spec-deviations.md P4.
-    # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4/§5.1; spec §13.
-    __tablename__ = "zanzibar_delta_outbox_v2"
-    __table_args__ = (
-        # Composite replaces the single `store_id` index (N5 audit 2026-07-14): serves
-        # both the keyset drain (`store_id AND id > ? ORDER BY id`) and the watermark
-        # (`store_id ... ORDER BY id DESC LIMIT 1`) as index-only seeks.
-        Index(f'ix_{__tablename__}_store_id_id', 'store_id', 'id'),
-    )
-
-    id: int | None = Field(default=None, primary_key=True)
-    store_id: str
-    subject_node_id: int
-    object_node_id: int
-    action: str                          # 'ADDED' | 'REMOVED' | OUTBOX_SNAPSHOT
-    subject_type: str = Field(default='')
-    subject_name: str = Field(default='')
-    subject_predicate: str = Field(default='')
-    object_type: str = Field(default='')
-    object_name: str = Field(default='')
-    object_predicate: str = Field(default='')
-
 
 
 # The reverse index over the residues (which residue records a subject or a star shape) is sets
