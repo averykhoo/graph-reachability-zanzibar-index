@@ -84,9 +84,11 @@ can X see" are not refereed (the form that samples them is not asked, referee sa
    cell signature, finished cells run again, and a running cell imports the changed code.
 2. The machine to itself. The runner refuses when others use over 0.5 cores (it waits `--busy-wait`, then STOPS the
    whole run), and a graph cell needs 12,000 of the 16,000 MB.
-3. Disk: 27.9 GB free now. The jira graph cell needs 25,000 MB to start; after the four seeds about 26,400 are left.
-   That is 1.4 GB of margin, and about 2 GB over the 10 GB floor during jira's VACUUM. Free at least one of:
-   `/var/tmp/m2/db/seeds` (3.9 GB, rebuilt on demand), the session scratchpad (about 13 GB of other agents' files). The
+3. Disk: **free some first.** 27.9 GB were free at the start of the rehearsal and 23.3 GB at its end (other work on the
+   machine; the session scratchpad grew from 13 to 17 GB). A graph cell needs 25,000 MB to start, and the four seeds
+   take about 1,450 MB of it, so under 26,500 MB free before the run the graph cells are refused; at 27.9 GB the margin
+   was 1.4 GB, and 2 GB over the 10 GB floor during jira's VACUUM. Aim for 32 GB free. Candidates:
+   `/var/tmp/m2/db/seeds` (3.9 GB, rebuilt on demand), the session scratchpad (17 GB of other agents' files). The
    run reuses NOTHING old: a seed's key holds the code, so `/var/tmp/confl_full`, `/var/tmp/tk367full`,
    `/var/tmp/m2` and `/var/tmp/bulkspike_data` are not read.
 4. Start it detached with `setsid`: the runner handles SIGHUP by stopping (it overrides `nohup`), and it runs longer
