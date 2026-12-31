@@ -230,3 +230,26 @@ beside it. The full catalogue is the table at the top of `docs/sabotage-procedur
 - **A comment that justifies a guard can be about the wrong system.** An isolation-level check accepted a
   setting because of how another database behaves, one this project does not support; on the supported one
   it let through access it should have refused. Test the reason on the system in use.
+
+## 2026-12-31: a made-up record id in a doc, code or a test is not caught
+
+Raised by: owner, 2026-12-31 (session 2026-12-26a, claude-code/cloud writing it down).
+
+Owner, verbatim: "Is that check not in context engine? Help message the context agent with the feedback".
+
+This repo is deleting its retired task tool. One of that tool's tests refused a task id, cited anywhere in the
+repo, that no record has. The engine covers only part of that, so this repo has to keep its own copy
+(`scripts/handoff_lint.py`, the "task citations" check).
+
+- **Seen at engine 8e253bb.** On a scratch copy, one unfiled task id at a time was added to `CLAUDE.md`,
+  `docs/README.md`, `docs/runbooks/gate.md`, a source file and a test helper. `context-engine lint` stayed
+  clean each time; this repo's own check failed each time. `CLAUDE.md` and the runbooks are on
+  `[guards] links`, so listing a doc there does not turn the check on.
+- **Why (read, not run).** `guards.py::record_refs` (G-D3) reads the bodies of current records only.
+- **Suggestion.** Run the same check over a configured list of paths, code and tests included, for the id
+  series the repo configures, aliases accepted. Off while the list is empty, like the other doc guards.
+- **What this repo's check does.** It walks every `.py`, `.md`, `.lean` and `.txt` file outside `tasks/`, for the
+  task series only, takes ids and aliases from the records plus a list of ids retired before the engine, and fails
+  if it saw too few files. It has no way to allow a made-up id on purpose, so tests and comments have to spell one
+  in another form; an allow marker would be better.
+- **Not checked.** Engine versions newer than 8e253bb.

@@ -21,3 +21,7 @@ To do:
 - Before that: `test_shipped_config_is_measured_not_an_example` also refuses an unfiled task id cited anywhere in the repo. Prove by a planted id that `handoff_lint.py`'s citation check still catches it, or move the check.
 - `.gitattributes`, `context.toml` line 351, `scripts/gate_status.py`, `tests/test_read_scope_guard.py`, `CLAUDE.md`, living docs (`docs/README.md`, `docs/gate-runbook.md`, `docs/latent-gaps.md`, `docs/spec-deviations.md`, `docs/perf-next-round.md`, `docs/architecture/`): the command is `context-engine task ...` now. `tasks/config.json` and `tasks/retired-ids.txt` stay while `handoff_lint.py` or its tests read them.
 - Floors in `formal/verify.sh`, recounted.
+
+## Log
+
+- 2026-12-26a (claude-code/cloud): The unfiled-id check already lives on in scripts/handoff_lint.py::check_task_citations: planted ids in CLAUDE.md, docs/README.md, docs/runbooks/gate.md, a source file and tests/oracle.py (scratch copy, 2026-12-31) all went red there. The engine lint catches none of them (it reads records only); fed back in docs/context-engine-feedback.md.
