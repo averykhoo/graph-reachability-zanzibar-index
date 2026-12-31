@@ -4,12 +4,14 @@ id: TK-403
 title: 'Graph index: a grant of a big project takes over an hour on full Jira (about 63 million pairs)'
 brief: Write whole blocks as sets instead of pair by pair; large and risky, needs a design first
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-28
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Graph index: a grant of a big project takes over an hour on full Jira (about 63 million pairs).
@@ -38,3 +40,6 @@ Graph index: a grant of a big project takes over an hour on full Jira (about 63 
 - 2026-12-26a (claude-code/cloud): The change log is gone (DEC-50), so void here: one log row per pair (3 to 4 minutes, 6 GB) and "checked against the log rows". The comparison is stored pairs, and the changes kept in memory (tests/changes.py). Being timed again without the log: TK-404 step 5.
 - 2026-12-26a (claude-code/cloud): DECIDED (PROVISIONAL, agent call): the set write (step 4 of the design) is NOT built now. Measured without the log (docs/evidence/tk404-step-5-2026-12-31/README.md): on Confluence raising overlay.PAIRS_IN_MEMORY to 200,000 gives what the prototype gives; on Jira the prototype is about 2 times faster on the grant and 1.2 times on the removal, for about 2 GB extra memory (over the 1 GB bound) and a second write path of about 500 lines where a mistake is a stale ALLOW. The prototype is kept as prototype.patch beside the evidence. NEXT: (1) raise PAIRS_IN_MEMORY to 200,000 with its tests run on both databases; (2) measure two small steps: one node-count update per node (Overlay.set_node), operand nodes read as columns instead of ORM objects (blocks._read).
 - 2026-12-26a (claude-code/cloud): Two small speedups measured (branch wt/tk403fast, evidence there under docs/evidence/tk403-small-speedups-2026-12-31/). Kept: set_node writes the counts straight into the node object, about 7% off a wide Confluence write, inside the noise on Jira. Left out (agent call, PROVISIONAL): reading operand nodes as columns, no time gain and about 3% less memory on an insert. An independent check of the kept one runs before the merge; it relies on SQLAlchemy internals.
+- 2026-12-26a (claude-code/cloud): Correction to the last entry, after the independent check: the set_node change is NOT merged either (agent call, PROVISIONAL). Its saving is real (about 7%), but a later SQLAlchemy could make it store wrong counts with no error; the safe variant saves under the 5% bar. Patches of all three are beside the evidence: docs/evidence/tk403-small-speedups-2026-12-31/README.md.
+- 2026-12-26a (claude-code/cloud): closed: Steps 1 and 2, the larger memory bound and the removed change log are in; the set write and two small speedups were measured and left out, their patches kept as evidence.
+  residual risk: RISK-52

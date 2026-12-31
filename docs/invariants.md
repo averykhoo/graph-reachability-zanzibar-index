@@ -363,3 +363,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** engine lint reads only the docs named in context.toml guards links, and the frozen-board check that caught some by accident is gone
 - **control:** reduce: grep the name before deleting a symbol; docs/context-engine-feedback.md asks for wider lint
 - **from:** TK-409, session 2026-12-26a
+
+## RISK-52: A grant or removal for a big group on full Jira still takes tens of minutes (estimated about 40 at full size, to be measured in the final run) and holds the store lock meanwhile
+
+- **affects:** graph index writes that touch tens of thousands of objects
+- **why not eliminated:** the set write is about twice as fast on a Jira grant but costs about 2 GB more memory and a second write path where a mistake is a stale ALLOW
+- **control:** reduce: the final benchmark records its time and memory; prototype.patch in docs/evidence/tk404-step-5-2026-12-31 is ready to pick up
+- **from:** TK-403, session 2026-12-26a
