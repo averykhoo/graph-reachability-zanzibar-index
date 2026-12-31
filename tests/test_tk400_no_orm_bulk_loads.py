@@ -12,7 +12,6 @@ Sabotage (each read put back to ORM objects, alone, on SQLite):
 * ``SetEngine.rebuild``: 2 failed, ``assert not 62`` (``RelationTuple`` instances);
 * ``source.log_rows``: 2 failed, ``Counter({'TupleLog': 62})``;
 * ``build._materialise``: ``[False]`` failed, ``'RelationTuple': 124``;
-* ``outbox.drain_deltas``: ``{'DeltaOutbox': 183} != {'DeltaOutbox': 1803}``;
 * ``wildcard._classify_ids``: ``{'Node': 161, ..} != {'Node': 1511, ..}``, both forms;
 * ``wildcard._filter_shapes``: ``{'Node': 197, ..} != {'Node': 1817, ..}``, both forms;
 * ``wildcard._names_of``: ``{'Node': 36, ..} != {'Node': 306, ..}``, both forms;
@@ -36,7 +35,6 @@ from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import core
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import drain_deltas
 from zanzibar.setengine.models import RelationTuple
 from zanzibar.store import Store, build_index, open_set_engine, rebuild_index, save_schema
 from zanzibar.store.bitmap import BitmapStore, build_bitmap_view
@@ -178,18 +176,6 @@ def test_the_lookups(tmp_path, monkeypatch):
                 # No public read reaches this one with an answer that grows.
                 assert len(store.widx.idx._usersets_reaching([object_id])[object_id]) >= n
                 return by_id, dict(seen)
-
-    small, large = _both(tmp_path, measure)
-    assert small == large
-
-
-def test_the_outbox_drain(tmp_path):
-    def measure(engine, n):
-        with Session(engine) as session:
-            Store(session, 's', sync=False).catch_up()
-        with Session(engine) as session, _loads(session) as seen:
-            assert len(drain_deltas(session, 's')) >= 2 * n
-            return dict(seen), _map_bytes(session)
 
     small, large = _both(tmp_path, measure)
     assert small == large

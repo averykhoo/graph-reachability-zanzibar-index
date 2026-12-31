@@ -1,18 +1,15 @@
-"""TK79: a ``drain_deltas`` replica must see the late reconcile-time-GC outbox rows.
+"""TK79: a follower of the changes must see the late reconcile-time-GC ones.
 
-``DeltaProcessor._run_cascade``'s quiescence block justifies NOT suppressing the outbox
-rows that a reconcile-time GC emits after the round's frontier snapshot (the TK73 shape):
-"they are honest, balanced retractions (an external ``drain_deltas`` replica must see
-them)". That sentence is why TK73 asks a semantic question instead of dropping the rows.
-Until this module, nothing asserted it in either direction: nothing showed that a
-replica needs the rows, and nothing showed that a replica fed them ends up right.
+``DeltaProcessor._run_cascade``'s quiescence block does NOT suppress the changes that a
+reconcile-time GC makes after the round's frontier snapshot (the TK73 shape): they are
+honest, balanced retractions, and whatever follows the changes must hear them. This module
+holds both halves: fed them, a copy of the closure is right; without them it is wrong.
 Measurements and reasoning: ``docs/tk79-outbox-replica-2026-10-12.md``.
 
-THE REPLICA. ``overlay.py::Overlay._set`` notes ADDED when a pair starts to
-be reachable and REMOVED when it stops, so the drained stream is an exact changelog of
-the ``(subject_id, object_id)`` pair set. ``drain_deltas`` renders node IDS only, so the
-replica here is an id-keyed set. It applies the stream strictly: an ADDED for a present
-pair, or a REMOVED for an absent one, is an unbalanced stream and fails.
+THE REPLICA. ``overlay.py::Overlay._set`` notes ADDED when a pair starts to be reachable and
+REMOVED when it stops, so the changes (``tests/changes.py``) are an exact log of the
+``(subject_id, object_id)`` pair set. It is applied strictly: an ADDED for a present pair,
+or a REMOVED for an absent one, is an unbalanced stream and fails.
 
 THE FOUR TESTS.
   * ``test_drained_replica_matches_primary_closure``: on the TK73 witness, for every
@@ -33,7 +30,7 @@ THE FOUR TESTS.
     type-legal claim "user:u9 viewer folder:x", which the primary's ``check`` and the
     independent oracle both deny (and a control query of the same shape, for u8, both
     affirm). Reading the id as user:u9 resolves it against the primary's ``Node`` table,
-    because ``drain_deltas`` carries ids only. That step is REASONED, not observed in a
+    because a change is read here by its ids. That step is REASONED, not observed in a
     real consumer.
 
 THE ORACLE LEG. The replica is a changelog of pairs; residue rows are not in the
@@ -43,41 +40,21 @@ therefore holds TRANSITIVELY: replica == primary pair set (here) and primary == 
 the TK73 family, and a grid check after every write inside
 ``test_subject_gc_strip_arm_rows_reach_the_replica`` for its own fixture).
 
-SABOTAGE RECORD (literal output, 2026-10-12c). The narrowest plausible weakening is the
-fix TK73 rejected: suppress the late rows. In
-``src/zanzibar/graphindex/processor.py::DeltaProcessor._gc_subject_node``, the outbox
-watermark was captured before ``self.widx._maybe_remove_bridges(n)`` and every outbox row
-above it was deleted after the call (S1). Command:
-``pytest tests/test_tk79_outbox_replica.py -q -rf -p no:randomly``:
+SABOTAGE RECORD (2026-12-30). The narrowest plausible weakening is the fix TK73 rejected:
+suppress the late changes, by handing nothing to the cascade's memory during one call of
+``src/zanzibar/graphindex/processor.py``. Run against this file:
 
-    S1  5 failed, 3 passed
-        test_drained_replica_matches_primary_closure[x]  (and [z], [w], [q]):
-          AssertionError: after remove ('...', 'folder', 'x', 'parent', 'folder', 'y'):
-          replica-only [(9, 3), (9, 4), (9, 5)], primary-only []
-        test_late_gc_rows_are_load_bearing:
-          AssertionError: no settle pass ran -- not the TK73 shape
-    S2  (the same suppression around ``self.widx._sync_entity_middles(*entity)`` at BOTH
-        call sites, ``_gc_subject_node`` and ``_gc_public_node``)
-        2 failed, 6 passed: the two strip-arm tests
-    S2pub  (``_gc_public_node`` site only; this run adds test_i14_crossing_middles and
-        test_cascade_quiesce_gc)
-        1 failed, 24 passed
-        test_strip_arm_rows_reach_the_replica:
-          AssertionError: after remove ('...', 'user', 'u1', 'editor', 'folder', 'f1')
-          assert {(3, 4), (5, 3), (5, 4)} == set()
-    S2sub  (``_gc_subject_node`` site only; same three files)
-        1 failed, 24 passed
-        test_subject_gc_strip_arm_rows_reach_the_replica:
-          AssertionError: after remove
-          assert {(3, 4), (5, 3), (5, 4)} == set()
-        Before this test existed, the review measured S2sub at 7 passed, and a probe
-        asserting that the site emits NO row ran 24 passed. With the test it fails:
-        AssertionError: SUBJECT-STRIP-EMITTED.
+    ``_maybe_remove_bridges(n)`` in ``_gc_subject_node``:  5 failed, 3 passed
+        test_drained_replica_matches_primary_closure[x], [z], [w], [q] and
+        test_late_gc_rows_are_load_bearing
+    ``_sync_entity_middles`` in ``_gc_public_node``:  1 failed, 7 passed
+        test_strip_arm_rows_reach_the_replica
+    ``_sync_entity_middles`` in ``_gc_subject_node``:  1 failed, 7 passed
+        test_subject_gc_strip_arm_rows_reach_the_replica
 
-(!) Read the attribution. Each of the three sites is guarded by a DIFFERENT test, and no
-test covers two of them. Under S1, the load-bearing test reddens on its settle-pass guard
-rather than on a stale pair. The suppression also removes the TK73 leftover, so the
-stranded pairs are what the replica tests see.
+    Each failure is the full tier's: ``closure flip not reported to the cascade``.
+
+(!) Each of the three sites is guarded by a DIFFERENT test, and no test covers two of them.
 
 Instrument controls, applied to this file:
     S3  ``_Replica`` silently ignores REMOVED   -> 8 failed
@@ -91,8 +68,7 @@ Instrument controls, applied to this file:
     S5  ``oracle_true_seen`` given no tuples    -> 1 failed
           AssertionError: grid never answers True -- vacuous
 
-Every mutation was restored from a temp copy, and ``cmp`` against the copy matched for
-both ``processor.py`` and this file after each run.
+The instrument controls are of 2026-10-12c.
 """
 from __future__ import annotations
 
@@ -101,7 +77,6 @@ import sys
 import pytest
 
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import drain_deltas, outbox_rows, outbox_watermark
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
@@ -114,74 +89,73 @@ import tests.test_i14_crossing_middles as i14
 
 
 class _Replica:
-    """An external ``drain_deltas`` consumer: an id-keyed pair set with a cursor."""
+    """A follower of the changes: an id-keyed pair set with a cursor."""
 
-    def __init__(self):
+    def __init__(self, seen):
+        self.seen = seen
         self.pairs: set[tuple[int, int]] = set()
         self.cursor = 0
 
-    def catch_up(self, session, store_id):
-        for d in drain_deltas(session, store_id, self.cursor):
-            pair = (d.subject_id, d.object_id)
-            if d.action == 'ADDED':
+    def catch_up(self, store_id):
+        for c in self.seen.of(store_id, self.cursor):
+            pair = (c.subject_node_id, c.object_node_id)
+            if c.action == 'ADDED':
                 assert pair not in self.pairs, f'unbalanced stream: ADDED for present {pair}'
                 self.pairs.add(pair)
             else:
-                assert d.action == 'REMOVED', d
+                assert c.action == 'REMOVED', c
                 assert pair in self.pairs, f'unbalanced stream: REMOVED for absent {pair}'
                 self.pairs.remove(pair)
-        self.cursor = outbox_watermark(session, store_id)
+        self.cursor = len(self.seen)
 
 
 def _primary_pairs(session, store_id) -> set[tuple[int, int]]:
     return {(e.subject_id, e.object_id) for e in iter_pairs(session, store_id)}
 
 
-def _instrument_gc(proc, session, store_id) -> list[tuple[object, int, int]]:
-    """Record ``(arg, lo, hi)`` for every reconcile-time GC call: the rows it emitted
-    are the outbox ids in ``(lo, hi]``. Both GC entry points are wrapped."""
+def _instrument_gc(proc, seen, session) -> list[tuple[object, int, int]]:
+    """Record ``(arg, lo, hi)`` for every reconcile-time GC call: the changes it made are
+    ``seen[lo:hi]``. Both GC entry points are wrapped."""
     windows: list[tuple[object, int, int]] = []
     for name in ('_gc_subject_node', '_gc_public_node'):
         orig = getattr(proc, name)
 
         def wrapped(*a, _orig=orig, **k):
-            session.flush()
-            lo = outbox_watermark(session, store_id)
+            lo = seen.mark(session)
             out = _orig(*a, **k)
-            session.flush()
-            windows.append((a[0] if len(a) == 1 else a, lo,
-                            outbox_watermark(session, store_id)))
+            windows.append((a[0] if len(a) == 1 else a, lo, seen.mark(session)))
             return out
         setattr(proc, name, wrapped)
     return windows
 
 
 def _late_ids(windows) -> set[int]:
-    return {i for (_, lo, hi) in windows for i in range(lo + 1, hi + 1)}
+    """The places in the list of the changes made inside those windows."""
+    return {i for (_, lo, hi) in windows for i in range(lo, hi)}
 
 
-def _deficient_pairs(session, store_id, skip: set[int]) -> set[tuple[int, int]]:
-    """The stream replayed WITHOUT the rows in ``skip`` (lenient: a skipped ADDED makes
-    later REMOVEDs unbalanced, so this replica cannot be strict)."""
+def _deficient_pairs(seen, store_id, skip: set[int]) -> set[tuple[int, int]]:
+    """The changes replayed WITHOUT those in ``skip`` (lenient: a skipped ADDED makes later
+    REMOVEDs unbalanced, so this replica cannot be strict)."""
     pairs: set[tuple[int, int]] = set()
-    for r in outbox_rows(session, store_id, 0):
-        if r.id in skip:
+    for place, c in enumerate(seen):
+        if place in skip or c.store_id != store_id:
             continue
-        pair = (r.subject_node_id, r.object_node_id)
-        (pairs.add if r.action == 'ADDED' else pairs.discard)(pair)
+        pair = (c.subject_node_id, c.object_node_id)
+        (pairs.add if c.action == 'ADDED' else pairs.discard)(pair)
     return pairs
 
 
 @pytest.mark.parametrize('star_target', STAR_TARGETS + (STAR_TARGET_NO_GC,))
-def test_drained_replica_matches_primary_closure(star_target):
+def test_drained_replica_matches_primary_closure(star_target, changes):
     """The "a replica fed them is RIGHT" half, on the TK73 witness family."""
     g = GraphBackend(SCHEMA, frozenset())
     try:
-        windows = _instrument_gc(g.proc, g.session, 'g')
-        replica = _Replica()
+        windows = _instrument_gc(g.proc, changes, g.session)
+        replica = _Replica(changes)
         for raw, op in _witness(star_target):
             assert g.apply(raw, op), f'{op} {raw} was REJECTED'
-            replica.catch_up(g.session, 'g')
+            replica.catch_up('g')
             assert replica.pairs == _primary_pairs(g.session, 'g'), (
                 f'after {op} {raw}: replica-only '
                 f'{sorted(replica.pairs - _primary_pairs(g.session, "g"))}, primary-only '
@@ -200,24 +174,24 @@ def test_drained_replica_matches_primary_closure(star_target):
         g.close()
 
 
-def test_strip_arm_rows_reach_the_replica():
+def test_strip_arm_rows_reach_the_replica(changes):
     """The same property at TK75's second late-emission site (the
     ``_sync_entity_middles`` strip arm, inside a reconcile-time GC)."""
     rs, session, widx, proc = i14._make(paranoia=True)
     sid = widx.idx.store_id
     try:
-        windows = _instrument_gc(proc, session, sid)
-        replica = _Replica()
+        windows = _instrument_gc(proc, changes, session)
+        replica = _Replica(changes)
         ops = [(i14._WITNESS, 'add'), (i14._WITNESS, 'remove'), (i14._OWC_GRANT, 'add'),
                (i14._STAR_PARENT, 'add'), (i14._WITNESS, 'add'),
                (i14._WITNESS, 'remove'), (i14._STAR_PARENT, 'remove')]
         for raw, action in ops:
             i14._write(rs, session, widx, proc, raw, action=action)
-            replica.catch_up(session, sid)
+            replica.catch_up(sid)
             assert replica.pairs == _primary_pairs(session, sid), f'after {action} {raw}'
         late = _late_ids(windows)
         assert late, 'no reconcile-time GC emitted a row -- this asserts nothing'
-        assert _deficient_pairs(session, sid, late) != _primary_pairs(session, sid), (
+        assert _deficient_pairs(changes, sid, late) != _primary_pairs(session, sid), (
             'the GC-window rows here are redundant for a replica -- the strip arm is '
             'not load-bearing on this fixture')
     finally:
@@ -251,24 +225,23 @@ SUBJECT_GC_SHAPES = frozenset({('folder', 'viewer'), ('doc', 'viewer')})
 SUBJECT_GC_TUPLE = ('member', 'folder', 'f1', 'editor', 'doc', 'd1')
 
 
-def _instrument_sync_from(widx, session, store_id, caller: str):
-    """Record ``(entity, lo, hi)`` for every ``_sync_entity_middles`` call made directly
-    by ``caller``: the rows it emitted are the outbox ids in ``(lo, hi]``."""
+def _instrument_sync_from(widx, seen, caller: str):
+    """Record ``(entity, lo, hi)`` for every ``_sync_entity_middles`` call made directly by
+    ``caller``: the changes it made are ``seen[lo:hi]``."""
     windows: list[tuple[tuple[str, str], int, int]] = []
     orig = widx._sync_entity_middles
 
     def wrapped(entity_type, name):
-        session.flush()
-        lo = outbox_watermark(session, store_id)
+        lo = seen.mark(widx.idx.session)
         orig(entity_type, name)
-        session.flush()
+        hi = seen.mark(widx.idx.session)
         if sys._getframe(1).f_code.co_name == caller:
-            windows.append(((entity_type, name), lo, outbox_watermark(session, store_id)))
+            windows.append(((entity_type, name), lo, hi))
     widx._sync_entity_middles = wrapped
     return windows
 
 
-def test_subject_gc_strip_arm_rows_reach_the_replica():
+def test_subject_gc_strip_arm_rows_reach_the_replica(changes):
     """The same property at the strip arm inside ``_gc_subject_node`` (TK79 fix-1: the
     first version of this module pinned only the ``_gc_public_node`` one). Also carries
     the oracle leg locally: after every write the primary agrees with the independent
@@ -280,8 +253,8 @@ def test_subject_gc_strip_arm_rows_reach_the_replica():
     proc = DeltaProcessor(widx, rs.compiled)
     sid = widx.idx.store_id
     try:
-        windows = _instrument_sync_from(widx, session, sid, '_gc_subject_node_locked')
-        replica = _Replica()
+        windows = _instrument_sync_from(widx, changes, '_gc_subject_node_locked')
+        replica = _Replica(changes)
         grid = [(sp, st, sn, rel, ot, on)
                 for (sp, st, sn) in (('...', 'user', 'u1'), ('member', 'folder', 'f1'))
                 for (rel, ot, on) in (('editor', 'doc', 'd1'), ('restricted', 'doc', 'd1'),
@@ -291,7 +264,7 @@ def test_subject_gc_strip_arm_rows_reach_the_replica():
             i14._write(rs, session, widx, proc, SUBJECT_GC_TUPLE, action=action)
             (stored.append if action == 'add' else stored.remove)(
                 OracleTuple(*SUBJECT_GC_TUPLE))
-            replica.catch_up(session, sid)
+            replica.catch_up(sid)
             assert replica.pairs == _primary_pairs(session, sid), f'after {action}'
             oracle = Oracle(SUBJECT_GC_SCHEMA, stored)
             assert [widx.check(*q) for q in grid] == [oracle.check(*q) for q in grid], (
@@ -300,13 +273,13 @@ def test_subject_gc_strip_arm_rows_reach_the_replica():
         emitting = [(e, lo, hi) for (e, lo, hi) in windows if hi > lo]
         assert [e for (e, _, _) in emitting] == [('folder', 'f1')], (
             f'the _gc_subject_node strip arm did not emit on this fixture: {windows}')
-        late = {i for (_, lo, hi) in emitting for i in range(lo + 1, hi + 1)}
-        rows = [r for r in outbox_rows(session, sid, 0) if r.id in late]
+        late = _late_ids(emitting)
+        rows = [changes[i] for i in sorted(late)]
         assert {r.action for r in rows} == {'REMOVED'} and all(
             'f1' in (r.subject_name, r.object_name) or '*' in (r.subject_name,
                                                               r.object_name)
             for r in rows), rows
-        assert _deficient_pairs(session, sid, late) != _primary_pairs(session, sid), (
+        assert _deficient_pairs(changes, sid, late) != _primary_pairs(session, sid), (
             'the subject-GC strip-arm rows are redundant for a replica on this fixture')
     finally:
         session.close()
@@ -319,7 +292,7 @@ def oracle_true_seen(rs, grid) -> bool:
     return any(oracle.check(*q) for q in grid)
 
 
-def test_late_gc_rows_are_load_bearing():
+def test_late_gc_rows_are_load_bearing(changes):
     """The "a replica MUST see them" half, as a permanent sabotage: drop exactly the rows
     emitted inside a reconcile-time GC and the replica goes wrong at the closure level.
 
@@ -336,31 +309,31 @@ def test_late_gc_rows_are_load_bearing():
     lost AUTOINCREMENT ... Node(id=9, predicate='...', name='u9', ...)``."""
     g = GraphBackend(SCHEMA, frozenset())
     try:
-        windows = _instrument_gc(g.proc, g.session, 'g')
-        replica = _Replica()
+        windows = _instrument_gc(g.proc, changes, g.session)
+        replica = _Replica(changes)
         for raw, op in _witness('x'):
             assert g.apply(raw, op)
-            replica.catch_up(g.session, 'g')
+            replica.catch_up('g')
 
         assert g.proc._settle is not None, 'no settle pass ran -- not the TK73 shape'
         emitting = [(arg, lo, hi) for (arg, lo, hi) in windows if hi > lo]
         assert len(emitting) == 1, f'expected one emitting GC window, got {emitting}'
         gc_node, lo, hi = emitting[0]
-        late_rows = outbox_rows(g.session, 'g', lo)[:hi - lo]
+        late_rows = changes[lo:hi]
         # Measured 2026-10-12c: rows 13..15, the implicit userset node admin@folder:x.
         assert {(r.action, r.subject_predicate, r.subject_type, r.subject_name)
                 for r in late_rows} == {('REMOVED', 'admin', 'folder', 'x')}, late_rows
         assert g.session.get(Node, gc_node) is None, 'the GC did not delete the node'
 
         primary = _primary_pairs(g.session, 'g')
-        deficient = _deficient_pairs(g.session, 'g', _late_ids(windows))
+        deficient = _deficient_pairs(changes, 'g', _late_ids(windows))
         assert replica.pairs == primary
         stale = deficient - primary
         assert stale and all(s == gc_node for (s, _) in stale), (
             f'dropping the late rows should strand exactly the GC\'d node\'s pairs; '
             f'stale={sorted(stale)}')
 
-        # Membership level (TK154): the stream (``drain_deltas``) carries node IDS only, so an
+        # Membership level (TK154): a change names its pair by node IDS, so an
         # id-keyed consumer resolves the replica's stale pair against the primary's ``Node``
         # table. Before TK154 later writes re-handed the GC'd id to user:u9 and the stale
         # pair became a false claim about u9. Now the id is never re-handed, so it resolves
@@ -369,7 +342,7 @@ def test_late_gc_rows_are_load_bearing():
                   ('...', 'user', 'u9', 'editor', 'folder', 'x')]
         for raw in writes:
             assert g.apply(raw, 'add')
-            replica.catch_up(g.session, 'g')
+            replica.catch_up('g')
         primary = _primary_pairs(g.session, 'g')
         assert replica.pairs == primary
         assert g.session.get(Node, gc_node) is None, (
@@ -380,7 +353,7 @@ def test_late_gc_rows_are_load_bearing():
         viewer_x = g.widx._get_concrete('viewer', 'folder', 'x')
         assert viewer_x is not None
         claim = (gc_node, viewer_x.id)
-        deficient = _deficient_pairs(g.session, 'g', _late_ids(windows))
+        deficient = _deficient_pairs(changes, 'g', _late_ids(windows))
         assert claim in deficient, 'the deficient replica no longer carries the stale pair'
         assert claim not in replica.pairs and claim not in primary
 

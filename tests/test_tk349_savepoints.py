@@ -13,7 +13,7 @@ SABOTAGES, run 2026-12-25 against this module, SQLite and PostgreSQL; literal ou
   nothing forgets               8 failed   3 stale ALLOW, 0 wrong deny (SQLite)
                                 8 failed   I13: reference_count 5 != direct-edge degree 6 (PostgreSQL)
   nodes keep their values       8 failed   I13: reference_count 5 != direct-edge degree 6 (both)
-  outbox rows keep their values 5 failed   3 stale ALLOW, 0 wrong deny (SQLite)
+  sent rows keep their values 5 failed   3 stale ALLOW, 0 wrong deny (SQLite)
                                 green on PostgreSQL, whose sequence never gives an id twice
   every object forgets          1 failed   assert ('id' in {'_sa_instance_state': ...}) (both)
   a listener per write          1 failed   assert 0 == 1 (both)

@@ -25,11 +25,11 @@
 <text class="m c-muted" x="735.0" y="310.5" font-size="11.5" text-anchor="middle">viewer no, commenter.0 yes</text>
 <text class="m c-muted" x="735.0" y="326.5" font-size="11.5" text-anchor="middle">→ remove derived edge</text>
 <path class="ln s-orange" d="M346.5,141.0 Q372.2,168.1 363.0,204.2" stroke-width="1.6" marker-end="url(#h-orange)"/>
-<text class="m c-orange" x="234.5" y="179.2" font-size="11.5" text-anchor="middle">outbox: +banned, +viewer.1</text>
+<text class="m c-orange" x="234.5" y="179.2" font-size="11.5" text-anchor="middle">changes: +banned, +viewer.1</text>
 <path class="ln s-orange" d="M558.2,243.0 Q598.4,257.9 613.0,298.2" stroke-width="1.6" marker-end="url(#h-orange)"/>
-<text class="m c-orange" x="497.2" y="275.6" font-size="11.5" text-anchor="middle">outbox: −viewer</text>
-<text class="s c-muted" x="700.0" y="120.0" font-size="11.5" text-anchor="start">round 1 reads only rows the</text>
-<text class="s c-muted" x="700.0" y="136.0" font-size="11.5" text-anchor="start">write added; round 2 only rows</text>
-<text class="s c-muted" x="700.0" y="152.0" font-size="11.5" text-anchor="start">round 1 added</text>
-<text class="s c-muted" x="24.0" y="370.0" font-size="11.5" text-anchor="start">outbox: −commenter.  No derived relation left to recompute, so the write commits; check(alice, commenter, doc:1) is False.</text>
+<text class="m c-orange" x="497.2" y="275.6" font-size="11.5" text-anchor="middle">change: −viewer</text>
+<text class="s c-muted" x="700.0" y="120.0" font-size="11.5" text-anchor="start">round 1 reads only changes the</text>
+<text class="s c-muted" x="700.0" y="136.0" font-size="11.5" text-anchor="start">write made; round 2 only those</text>
+<text class="s c-muted" x="700.0" y="152.0" font-size="11.5" text-anchor="start">round 1 made</text>
+<text class="s c-muted" x="24.0" y="370.0" font-size="11.5" text-anchor="start">change: −commenter.  No derived relation left to recompute, so the write commits; check(alice, commenter, doc:1) is False.</text>
 </svg>

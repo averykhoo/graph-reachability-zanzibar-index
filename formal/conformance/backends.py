@@ -83,8 +83,8 @@ def graphindex_drive(schema_text: str, tuples, object_wildcards=()):
     v1 write path (rule routing + same-transaction cascade).
 
     Mirrors `tests/test_matrix.py::GraphBackend` exactly: `RuleSet.apply` fans a
-    raw write onto leaf families, `DeltaProcessor.run_cascade(wm)` drains the
-    outbox from the pre-write watermark inside the same transaction. Paranoia
+    raw write onto leaf families, `DeltaProcessor.run_cascade()` takes the
+    transaction's changes inside the same transaction. Paranoia
     mode stays ON (invariant checker inside every commit). A rejected write
     raises — conformance corpora must be admission-clean, matching the Lean
     driver's add-only accepted-writes-only chain (`graphRun` returns `none`
@@ -94,7 +94,6 @@ def graphindex_drive(schema_text: str, tuples, object_wildcards=()):
     (`graphindex_answers`) or extract the final SQL state (the state-level
     conformance extractor). The caller owns closing the session.
     """
-    from zanzibar.graphindex.outbox import outbox_watermark
     from zanzibar.graphindex.processor import DeltaProcessor
     from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
     from tests.wildcard_helpers import make_wildcard_index
@@ -111,13 +110,12 @@ def graphindex_drive(schema_text: str, tuples, object_wildcards=()):
         triple = RelationalTriple(Entity(tup.subject_type, tup.subject_name),
                                   tup.relation,
                                   Entity(tup.object_type, tup.object_name), sp)
-        wm = outbox_watermark(session, "conf")
         for d in ruleset.apply(triple):
             widx.add_tuple(_norm(d.subject_predicate), d.subject.type,
                            d.subject.name, d.relation, d.object.type,
                            d.object.name)
         if proc is not None:
-            proc.run_cascade(wm)                    # synchronous v1: same txn
+            proc.run_cascade()                    # synchronous v1: same txn
         session.commit()
 
     return session, widx, "conf"
@@ -258,8 +256,8 @@ class GraphDriver:
     cascade). Mirrors `tests/test_matrix.py::GraphBackend.apply` exactly:
     `RuleSet.apply` fans a raw write onto its leaf families (so a REMOVE retracts
     the SAME derived leaves the matching ADD materialized — I5 routing symmetry),
-    and `DeltaProcessor.run_cascade(wm)` drains the outbox from the pre-write
-    watermark inside the same transaction. Paranoia mode stays ON (invariant
+    and `DeltaProcessor.run_cascade()` takes the transaction's changes
+    inside the same transaction. Paranoia mode stays ON (invariant
     checker inside every commit). `apply` returns True on a committed op and
     False on an `AdmissionRejected` (rolled back) — the caller applies the poison
     bookkeeping; any OTHER `ValueError` fails loudly (see `apply`). Unlike the add-only `graphindex_drive`, this exposes per-op
@@ -311,12 +309,10 @@ class GraphDriver:
 
         Ordering matters: `AdmissionRejected` subclasses `ValueError`, so its
         `except` clause must come FIRST."""
-        from zanzibar.graphindex.outbox import outbox_watermark
         try:
-            wm = outbox_watermark(self.session, self.store_id)
             self._route(tup, op)
             if self.proc is not None:
-                self.proc.run_cascade(wm)               # synchronous v1: same txn
+                self.proc.run_cascade()               # synchronous v1: same txn
             self.session.commit()
             return True
         except AdmissionRejected:

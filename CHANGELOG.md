@@ -14,14 +14,23 @@ The next version, and a breaking one.
 
 - `zanzibar.graphindex.stored_pairs(session, store_id)`: every pair the graph index holds, with
   its counts, as `StoredPair` rows, a page at a time and in one state of the database. Code that
-  keeps a copy of the index from the delta outbox takes its snapshot with it, not from a
-  table. `SnapshotRequired` names it. To copy a large store, read in a session of its own
-  at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
+  wants a copy of the index reads it with this, not from a table. To copy a large store, read
+  in a session of its own at REPEATABLE READ: at READ COMMITTED the store's writers wait until the transaction ends.
   After reading, commit or roll back: the reader never ends your transaction, so never read on a
   `Store`'s own session and carry on.
 - `zanzibar_store_v2.change_seq`, which every transaction that writes the index moves. A lookup
   compares it to see a commit made between its statements. On SQLite without foreign keys, a
   write for a store id that has no row there now makes the row.
+
+### Removed (breaking)
+
+- **The change log of the graph index is gone.** The library no longer writes a row for each
+  permission that appears or disappears, and has no table for such rows. So code that followed
+  the changes has nothing to follow: nothing raises, the old table just stops changing. Read the
+  pairs with `stored_pairs` instead, or follow the tuple log, which is unchanged. Removed with it:
+  `zanzibar.graphindex.outbox` (`outbox_watermark`, `outbox_rows`, `drain_deltas`,
+  `prune_outbox`), `DeltaOutbox`, `PermissionDelta` and `zanzibar.SnapshotRequired`.
+- `DeltaProcessor.run_cascade` takes no argument. Delete the position you passed to it.
 
 ### Changed (breaking)
 
@@ -40,9 +49,8 @@ The next version, and a breaking one.
 - Opening a store whose index only 0.1.x built raises `IndexNotBuilt` (new), before anything is
   written.
 - `TablesOutdated` is no longer raised. The name stays importable.
-- `DeltaProcessor.run_cascade` no longer reads the delta outbox: it works from what its
-  transaction wrote through the same `Session`, which it keeps in memory, and its argument is
-  optional and ignored. So it no longer hears these changes, and the `and` / `but not` relations
+- `DeltaProcessor.run_cascade` works from what its transaction wrote through the same
+  `Session`, which it keeps in memory until the transaction ends. So it no longer hears these changes, and the `and` / `but not` relations
   then stay as they were (**a revoked permission can stay allowed**):
   - a write on a bare `ReachabilityIndex` that an earlier transaction committed without a cascade;
   - a write made through another `Session`, also one on the same connection and transaction;
@@ -54,8 +62,7 @@ The next version, and a breaking one.
   Write and run the cascade through one `Session`, in one transaction, and take savepoints with
   `Session.begin_nested`. To repair a store that such a change reached, call `backfill()` and
   commit.
-- `run_cascade(0)` on a store built in one step no longer raises `SnapshotRequired`: there is
-  nothing for it to do. A cascade that raised after it had started to take the changes cannot be
+- A cascade that raised after it had started to take the changes cannot be
   run again, even when it had changed no row: roll back.
 - A recursive relation now takes all its new grants before it drops the old ones, so a write, a
   removal included, can be refused with `PathCountExceeded` where it was not before; that needs
@@ -73,8 +80,7 @@ The next version, and a breaking one.
 - A check on a large store no longer gets slower with the number of stored tuples. Opening a store
   loaded every tuple as an ORM object and left the session's identity map large for good, so every
   later commit or rollback was slower (about 9 ms of each at 3.7 million tuples). Opening now takes
-  about half the time and memory, too. Lookups, `catch_up` and the outbox drain leave nothing
-  behind either. `zanzibar.store.log_rows` returns plain rows, not `TupleLog` objects.
+  about half the time and memory, too. Lookups and `catch_up` leave nothing behind either. `zanzibar.store.log_rows` returns plain rows, not `TupleLog` objects.
 - A write that changes what many objects show, under a permission that is inherited down a tree,
   sends far fewer statements to the graph index: what depends on the changed objects is read for
   many of them at once.
@@ -96,11 +102,11 @@ unreleased build of this version, a store that still has rows in `zanzibar_edge_
 `zanzibar.store.rebuild_index(session, store_id)`, then drop those two tables. If you drop
 them first, the evidence is gone: the index opens, gives wrong answers, and can even allow.
 
-On PostgreSQL the role that builds needs `UPDATE` on the sequence of `zanzibar_delta_outbox_v2`.
-
 Index rows you wrote with `WildcardIndex` or `ReachabilityIndex` without stored tuples must be
-written again. Node ids are numbered again, so a stored `node_ids` value means nothing. A reader of
-the delta outbox gets `SnapshotRequired` at its old position.
+written again. Node ids are numbered again, so a stored `node_ids` value means nothing.
+
+`zanzibar_delta_outbox`, the change log of 0.1.x, is no longer used: nothing reads or writes it,
+and you may drop it ("Removing the old tables").
 **Alembic autogenerate will offer `drop_table` for the old tables**: remove those lines while you
 may still go back. It will
 offer the same for `zanzibar_edge_v2` and `zanzibar_residue_ref_v2` if an unreleased build made
@@ -111,7 +117,7 @@ them.
 Stop the new processes, install the old version, and run `rebuild_index` for each store
 (`build_index` for a store first built after the upgrade) before any old process serves a read.
 **Without that, an old version can allow a grant that was revoked since the upgrade.** Rebuild a
-bitmap view if you use one, and throw away copies made from the delta outbox. To upgrade again
+bitmap view if you use one, and throw away copies made from the delta outbox: it was not written meanwhile. To upgrade again
 after going back, run `rebuild_index` for each store before serving (`build_index` for a store first
 built after going back).
 
@@ -227,8 +233,8 @@ already has rows, and a first build writes none.
 - Then take one new copy of the index, and read on from there. A rebuild done by an older version left
   no mark, so nothing can tell you that your copy missed it.
 - Your own SQL must treat a `SNAPSHOT` row as "everything before this is void: take a new copy". If it
-  skips the row, it keeps permissions that were revoked. How to take a copy:
-  [Follow the outbox yourself](https://averykhoo.github.io/graph-reachability-zanzibar-index/how-to/prune-outbox.html#follow-the-outbox-yourself).
+  skips the row, it keeps permissions that were revoked. The change log is
+  removed in the next version ("Unreleased").
 
 **Optional, on PostgreSQL only: faster removals.** Without this step a database made by an earlier version works as
 before and gives the same answers, but a removal that deletes nodes of the graph index stays slow: each deleted

@@ -52,10 +52,10 @@ LEVELS = ['off', 'residue', 'full']
 def test_a_released_savepoint_keeps_its_cascade(paranoia):
     """Equivalence: the cascaded answer (False, as the set engine says) must survive
     the release AND the root commit, at every paranoia level."""
-    graph, wm = _stale_ban_setup(paranoia)
+    graph = _stale_ban_setup(paranoia)
     try:
         sp = graph.session.begin_nested()
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         assert not graph.check('user:alice', 'viewer', 'doc:d1'), 'cascade did not run'
         sp.commit()
         assert not graph.check('user:alice', 'viewer', 'doc:d1'), \
@@ -109,10 +109,9 @@ def test_the_post_commit_hook_runs_on_the_root_commit_only(paranoia, monkeypatch
 
     monkeypatch.setattr(invariants, 'check_invariants', spy)
     try:
-        wm = graph.wm()
         sp = graph.session.begin_nested()
         graph.write('user:alice', 'viewer', 'doc:d1')
-        graph.proc.run_cascade(wm)
+        graph.proc.run_cascade()
         guard.i14_entities.add(('doc', 'sentinel'))
         sp.commit()
         assert phases == [], 'a savepoint release ran the post-commit re-check'

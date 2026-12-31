@@ -572,7 +572,7 @@ class DeltaProcessor:
         }
         # residue bumps of the current round, consumed by the cascade as extra
         # invalidations for the next round (spec §5.2: version bumps enqueue the same
-        # dependent keys; they emit no outbox rows). Key -> the subjects whose recorded
+        # dependent keys; they are no change of what is reachable). Key -> the subjects whose recorded
         # answer changed there, unioned over the round's bumps of that key.
         self._bumped: dict[Key, Scope] = {}
         # The write call of the cascade or backfill under way, which checks the dependents
@@ -1064,7 +1064,7 @@ class DeltaProcessor:
         cascade:
 
           * raw writes PRECEDE the cascade. ``src/zanzibar/store/apply.py::advance_index``
-            runs its whole ``_apply_row`` loop before ``proc.run_cascade(wm)``, and
+            runs its whole ``_apply_row`` loop before ``proc.run_cascade()``, and
             ``tests/test_matrix.py::GraphBackend.apply`` does the same (synchronous v1).
           * the cascade's own writes go somewhere else. ``_write_derived`` writes only
             the PUBLIC derived family (``WildcardIndex.processor_writes``), which is
@@ -1694,14 +1694,13 @@ class DeltaProcessor:
 
     @own_autoflush(lambda self: self.session)
     @_refused_if_cut
-    def run_cascade(self, txn_start_watermark: int | None = None) -> None:
+    def run_cascade(self) -> None:
         """The in-transaction cascade: per stratum round, map what changed (plus pending
         residue bumps) to keys, reconcile each, advance.
 
         Call it in the SAME transaction as the graph writes on a boolean schema, before
         committing. It hears every change this transaction has written through this
-        ``Session`` that no earlier cascade heard, from memory and not from the outbox;
-        ``txn_start_watermark`` is accepted and ignored. Changes another transaction
+        ``Session`` that no earlier cascade heard, from memory. Changes another transaction
         committed without a cascade are not heard: ``backfill`` repairs those. A
         transaction that wrote without running it refuses to commit with
         ``CascadeNotRun``. ``zanzibar.store.Store`` does all of this for you."""
@@ -1811,15 +1810,13 @@ class DeltaProcessor:
         # A reconcile's step (5) may collect a recorded-subject node
         # (``_gc_subject_node``). That demotes
         # the node and hands it to ``WildcardIndex._maybe_remove_bridges``, whose strip
-        # contracts ref-counted closure edges and EMITS outbox rows -- after this
+        # contracts ref-counted closure edges and makes NEW CHANGES -- after this
         # round's frontier snapshot was taken, and on the last budgeted round there is
-        # no further round to drain them. Those rows are honest, balanced retractions
-        # (an external ``drain_deltas`` replica must see them -- without them it keeps
-        # the GC'd node's pairs, which a recycled SQLite id then inherits; pinned by
-        # tests/test_tk79_outbox_replica.py, TK79), but they are membership-
+        # no further round to take them. They are honest, balanced retractions, and
+        # membership-
         # NEUTRAL, so the derived key they map back to is already at its fixpoint.
         #
-        # The old check tested a SYNTACTIC proxy -- "no outbox row above the final
+        # The old check tested a SYNTACTIC proxy -- "no change left after the last
         # frontier maps to a derived key" -- for the SEMANTIC property it wants: "no
         # derived key is stale". Late GC emission makes the two come apart. So ASK THE
         # SEMANTIC QUESTION directly: reconcile each leftover key once and require that

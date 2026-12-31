@@ -13,8 +13,8 @@ diagram extension, a JavaScript renderer and a ``dot`` binary.
 script generates, so edit a figure HERE and regenerate; never hand-edit the SVG.
 
 The numbers drawn are the library's real answers, not illustrations: the path counts are
-the ones the page's executed example prints, and the cascade figure's rounds and outbox
-rows are what a ``Store`` writes for that schema (each figure's docstring says how they
+the ones the page's executed example prints, and the cascade figure's rounds and changes
+are what a ``Store`` makes for that schema (each figure's docstring says how they
 were observed).
 """
 
@@ -403,7 +403,7 @@ def boolean_layers() -> Fig:
 def boolean_cascade() -> Fig:
     """One write, settled layer by layer. Observed 2026-10-23 with ``BOOL_SCHEMA`` after
     ``user:alice`` was given ``viewer`` and ``verified`` on ``doc:1``: writing ``user:alice
-    banned doc:1`` appended outbox rows ADDED ``banned``, ADDED ``viewer.1``, then REMOVED
+    banned doc:1`` made the changes ADDED ``banned``, ADDED ``viewer.1``, then REMOVED
     ``viewer``, then REMOVED ``commenter``, and ``check`` on ``commenter`` returned False."""
     f = Fig("boolean-cascade", 940, 380)
     f.text(24, 32, "store.add_tuple(\"user:alice\", \"banned\", \"doc:1\")", mono=True, bold=True)
@@ -420,14 +420,14 @@ def boolean_cascade() -> Fig:
     s2 = f.box(Box(735, 306, ["recompute commenter for alice:", "viewer no, commenter.0 yes",
                               "→ remove derived edge"], kind="derived"))
     f.arrow(s0.at(0.75, 1), s1.at(-1, -0.25), colour="orange", bend=-18,
-            label="outbox: +banned, +viewer.1", label_at=0.45, label_dx=-128, label_dy=12,
+            label="changes: +banned, +viewer.1", label_at=0.45, label_dx=-128, label_dy=12,
             mono=True)
     f.arrow(s1.at(0.6, 1), s2.at(-1, -0.25), colour="orange", bend=-18,
-            label="outbox: −viewer", label_at=0.45, label_dx=-92, label_dy=14, mono=True)
-    f.text(700, 120, "round 1 reads only rows the", colour="muted", size=11.5)
-    f.text(700, 136, "write added; round 2 only rows", colour="muted", size=11.5)
-    f.text(700, 152, "round 1 added", colour="muted", size=11.5)
-    f.text(24, 370, "outbox: −commenter.  No derived relation left to recompute, "
+            label="change: −viewer", label_at=0.45, label_dx=-92, label_dy=14, mono=True)
+    f.text(700, 120, "round 1 reads only changes the", colour="muted", size=11.5)
+    f.text(700, 136, "write made; round 2 only those", colour="muted", size=11.5)
+    f.text(700, 152, "round 1 made", colour="muted", size=11.5)
+    f.text(24, 370, "change: −commenter.  No derived relation left to recompute, "
                     "so the write commits; check(alice, commenter, doc:1) is False.",
            colour="muted", size=11.5)
     return f

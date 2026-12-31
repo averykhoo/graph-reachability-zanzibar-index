@@ -21,7 +21,7 @@ What these tests pin:
   * the rebuilt state equals a FRESH build of the same snapshot exactly, on a boolean
     schema with residues -- junk planted in every cleared table first, so a table the
     rebuild forgets to clear shows up as a difference;
-  * the outbox is preserved (ids stay monotone) and the cursor row is reused;
+  * the cursor row is reused;
   * a replica reader sees the recovery after ``refresh()``.
 """
 
@@ -36,7 +36,7 @@ from zanzibar.store import (Store, IndexStalled, TupleSource, build_index,
 from zanzibar.store.models import IndexCursor
 from zanzibar.graphindex.models import IndexStore
 from zanzibar.graphindex import residuesets
-from zanzibar.graphindex.models import DeltaOutbox, Node, Residue, ResidueBySubject, ResidueStar
+from zanzibar.graphindex.models import Node, Residue, ResidueBySubject, ResidueStar
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.pairstore import iter_pairs, stored_pairs
 from zanzibar.setengine.models import RelationTuple
@@ -68,7 +68,7 @@ def _counts(session, store_id='st'):
     return (sum(1 for _ in iter_pairs(session, store_id)),
             *(session.exec(select(func.count()).select_from(m)
                            .where(m.store_id == store_id)).one()
-              for m in (Node, Residue, DeltaOutbox)),
+              for m in (Node, Residue)),
             len(session.exec(select(ResidueBySubject)).all()))
 
 
@@ -260,19 +260,11 @@ def test_rebuilt_state_equals_a_fresh_build_on_a_boolean_schema(bulk):
         s.add(ResidueStar(store_id='st', star_type='group', star_predicate='junk',
                           type='group', predicate='junk', chunk=chunk, body=junk))
         s.commit()
-        outbox_before = s.exec(select(DeltaOutbox.id).where(
-            DeltaOutbox.store_id == 'st').order_by(DeltaOutbox.id)).all()
         live_state = _state(s, 'st')
 
         rebuild_index(s, 'st', bulk=bulk)
         rebuilt = _state(s, 'st')
         live = _live(s)
-        # the outbox is kept, and the rebuild's own rows land ABOVE it (ids monotone)
-        outbox_after = s.exec(select(DeltaOutbox.id).where(
-            DeltaOutbox.store_id == 'st').order_by(DeltaOutbox.id)).all()
-        assert outbox_after[:len(outbox_before)] == outbox_before
-        assert len(outbox_after) > len(outbox_before)
-        assert min(outbox_after[len(outbox_before):]) > max(outbox_before)
         _assert_index_agrees(cs, _BOOLEAN, [
             ('...', 'user', u, rel, 'doc', d)
             for u in ('u1', 'u2', 'u3', 'zz') for d in ('d1', 'd2', 'd3')

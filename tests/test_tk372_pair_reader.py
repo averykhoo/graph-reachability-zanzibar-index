@@ -21,11 +21,9 @@ from __future__ import annotations
 
 import os
 import random
-import re
 import threading
 from collections import Counter
 from itertools import islice
-from pathlib import Path
 
 import pytest
 from sqlalchemy import text
@@ -38,10 +36,9 @@ from tests.test_invariants_derived import _populated
 from tests.test_tk370_pair_writes import _small
 from tests.test_tk372_count_referee import NODES, STORE, _drawn, _nodes, apply
 from zanzibar import Store
-from zanzibar.graphindex import (ReachabilityIndex, StoredPair, outbox_watermark, pairstore,
+from zanzibar.graphindex import (ReachabilityIndex, StoredPair, pairstore,
                                  stored_pairs)
 from zanzibar.graphindex.models import IndexStore
-from zanzibar.graphindex.outbox import drain_deltas
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.schema.errors import ZanzibarError
 from zanzibar import WriteLockUnsafe
@@ -244,10 +241,9 @@ def _ids(session, STORE) -> set:
     return {(p.subject_id, p.object_id) for p in stored_pairs(session, STORE)}
 
 
-def test_a_copy_beside_a_writer_follows_the_outbox(engine, monkeypatch):
+def test_a_copy_beside_a_writer_is_of_one_state(engine, monkeypatch):
     """The documented copy: a session of its own at REPEATABLE READ. A writer commits while
-    the pairs are half read and does not wait; the copy is the state before it, and the
-    outbox from the copied position gives the state after it."""
+    the pairs are half read and does not wait; the copy is the state before it."""
     _pages(monkeypatch, 1, 1)
     with Session(engine) as s:
         idx = ReachabilityIndex(s, store_id=STORE)
@@ -259,7 +255,6 @@ def test_a_copy_beside_a_writer_follows_the_outbox(engine, monkeypatch):
     if engine.dialect.name == 'postgresql':
         copying = engine.execution_options(isolation_level='REPEATABLE READ')
     with Session(copying) as s:
-        position = outbox_watermark(s, STORE)
         reading = stored_pairs(s, STORE)
         first = next(reading)
         thread, failed = _write_beside(engine, STORE)
@@ -268,30 +263,7 @@ def test_a_copy_beside_a_writer_follows_the_outbox(engine, monkeypatch):
         copy = {(p.subject_id, p.object_id) for p in (first, *islice(reading, 10))}
     assert copy == before and len(copy) == 3
     with Session(engine) as s:
-        changes = drain_deltas(s, STORE, position)
-        for change in changes:
-            pair = (change.subject_id, change.object_id)
-            copy.add(pair) if change.action == 'ADDED' else copy.discard(pair)
-        assert changes and copy == _ids(s, STORE) and len(copy) == 4
-
-
-def test_the_guide_copy_example_runs_here(engine):
-    """The copy-and-follow example of the user docs, on this run's database (the docs' own
-    runner has SQLite only)."""
-    root = Path(__file__).resolve().parents[1]
-    page = (root / 'userdocs/how-to/prune-outbox.md').read_text(encoding='utf-8')
-    blocks = [b for b in re.findall(r'^```python\n(.*?)^```', page, re.M | re.S)
-              if 'stored_pairs' in b]
-    assert len(blocks) == 1
-    schema = re.search(r'SCHEMA = """(.*?)"""', page, re.S).group(1)
-    with Session(engine) as s:
-        store = Store(s, 'my-app', schema=schema)
-        for user in ('alice', 'bob', 'carol'):
-            store.add_tuple(f'user:{user}', 'member', 'group:eng')
-        names = {'engine': engine, 'store': store, 'Session': Session,
-                 'outbox_watermark': outbox_watermark}
-        exec(compile(blocks[0], 'prune-outbox.md', 'exec'), names)
-    assert names['copy'] == names['now'] and len(names['copy']) >= 3
+        assert len(_ids(s, STORE)) == 4                 # control: the writer's pair
 
 
 _GROUPS = """

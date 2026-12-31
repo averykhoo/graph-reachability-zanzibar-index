@@ -11,7 +11,7 @@ SABOTAGE RECORD (2026-12-30, SQLite, each mutant on a copy of the tree; first li
 
 * the lock does not step ``change_seq``: ``18 failed, 2 passed``; ``AssertionError: struck
   before statement 2: 1 attempts``, ``assert 0 > 0``. PostgreSQL: ``16 failed, 4 passed``;
-* stepped only when outbox rows are sent (``Overlay._send_flips``): ``12 failed, 8 passed``;
+* stepped only when a pair flipped: ``12 failed, 8 passed``;
   ``struck before statement 2: 1 attempts`` (residue only, node only), ``assert 1 > 1``;
 * not stepped inside ``build_index`` / ``rebuild_index``: ``4 failed, 16 passed``;
   ``AssertionError: assert 0 > 0``, ``assert 2 > 2``;
@@ -45,11 +45,11 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests.dbengine import another_engine, shared_engine
+from zanzibar.graphindex.pairstore import stored_pairs
 from zanzibar.graphindex import ReachabilityIndex, cascade_mark
 from zanzibar.graphindex.bulk_build import bulk_build
 from zanzibar.graphindex.core import one_state
 from zanzibar.graphindex.models import IndexStore, Residue
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.pairsets import PairSets
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
@@ -199,7 +199,7 @@ def test_a_residue_only_change(world, monkeypatch):
 
     def state():
         with Session(world.engine) as s:
-            return (outbox_watermark(s, 'src'),
+            return (list(stored_pairs(s, 'src')),
                     [r.model_dump() for r in s.exec(select(Residue)).scalars()])
 
     def reconcile():

@@ -1,7 +1,7 @@
 """One write of the graph index, worked out in memory and sent to the database once.
 
 ``Overlay`` holds the rows one write call has read and the rows it has changed: closure pairs,
-nodes, residues and outbox rows. Every read of the write goes through it, so the write sees its
+nodes and residues, and keeps what became reachable or stopped being so. Every read of the write goes through it, so the write sees its
 own changes although the database has not got them yet. When the call ends, everything goes out
 in a few statements, one for each kind of row and change, whatever the number of rows.
 
@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 from collections.abc import Collection, Iterable, Iterator
 from contextlib import contextmanager
-from typing import Any, NamedTuple, cast
+from typing import Any, cast
 
 from sqlalchemy import String, event, func, insert, literal, select, tuple_, union_all
 from sqlalchemy.orm.attributes import set_committed_value
@@ -42,16 +42,16 @@ from sqlmodel import Session
 from zanzibar._interrupt import poison
 
 from . import core, pairwrites, residuesets, unheard
-from .invariants import (InvariantViolation, note_edge_flips, note_implicit, note_node_writes,
+from .invariants import (InvariantViolation, heard_set, note_edge_flips, note_implicit, note_node_writes,
                          note_residue_writes, watches_residues)
-from .models import DeltaOutbox, IndexEntity, Node, Residue
+from .models import IndexEntity, Node, Residue
 
 #: At most this many changed closure pairs wait in memory; a larger change is sent in pieces.
 #: Four times as many may be held that were only read.
 PAIRS_IN_MEMORY = 50_000
 
 #: ``Overlay.hear`` gives the changes in chunks of at most this many, and of the pair bound.
-OUTBOX_ROWS_AT_A_TIME = 5_000
+CHANGES_AT_A_TIME = 5_000
 
 NodeKey = tuple[str, str, str, str]              # (predicate, type, name, wildcard)
 
@@ -63,25 +63,11 @@ _NEW = 1 << 62                                   # order numbers of rows without
 _node: Any = Node.__table__                      # type: ignore[attr-defined]
 _residue: Any = Residue.__table__                # type: ignore[attr-defined]
 _entity: Any = IndexEntity.__table__             # type: ignore[attr-defined]
-_outbox: Any = DeltaOutbox.__table__             # type: ignore[attr-defined]
 
 
 class UndeclaredRead(InvariantViolation):
     """The evaluation of a derived relation asked for a row that was not read beforehand. A
     missing row there would count as "not a member", so it is an error."""
-
-
-class Flip(NamedTuple):
-    """One pair that became reachable or stopped being so: what an outbox row says."""
-    action: str
-    subject_node_id: int
-    object_node_id: int
-    subject_predicate: str
-    subject_type: str
-    subject_name: str
-    object_predicate: str
-    object_type: str
-    object_name: str
 
 
 class Pair:
@@ -239,9 +225,8 @@ class Overlay:
         # Node ids likely to be asked about too, of the piece in hand only (TK-403). It widens a
         # read ahead and decides no answer: an id that is missing is read when it is asked.
         self.alike: set[int] = set()
-        # -- outbox --
-        self.flips: list[tuple[int, int, bool]] = []
-        self.fed = 0                                     # flips given to ``unheard``
+        # -- changes --
+        self.flips: list[tuple[int, int, bool]] = []    # not yet given to ``unheard``
         self.hears = True                                # a cascade can ask for them
         # -- state --
         self.torn = False                                # cut off inside one change of memory
@@ -1037,28 +1022,25 @@ class Overlay:
         name = self.names[node_id]
         if name is None:
             if node_id in self.killed:
-                raise InvariantViolation(f'an outbox row has lost the name of node {node_id}')
+                raise InvariantViolation(f'a change has lost the name of node {node_id}')
             return ('', '', '')                          # a damaged store: an edge without a node
         return name[:3]
 
-    def _flip(self, s: int, o: int, added: bool) -> Flip:
-        return Flip('ADDED' if added else 'REMOVED', s, o, *self._named(s), *self._named(o))
-
     def _feed(self) -> None:
-        """Give ``unheard`` the flips it has not got, under the names the nodes have now:
-        before one of them is deleted."""
-        new = self.flips[self.fed:]
-        if new and self.hears:
-            self.know(i for s, o, _ in new for i in (s, o))
-            unheard.add(self.session, self.store_id, new, self._named)
-        self.fed = len(self.flips)
+        """Give ``unheard`` the flips, under the names the nodes have now: before one of them
+        is deleted."""
+        if self.flips and self.hears:
+            self.know(i for s, o, _ in self.flips for i in (s, o))
+            unheard.add(self.session, self.store_id, self.flips, self._named,
+                        heard_set(self.session, self.store_id))
+        self.flips.clear()
 
     def hear(self) -> Iterator[list[unheard.Heard]]:
         """What changed in this transaction and was not heard, a chunk at a time. This call
         fixes what that is; the loop over it may send and, between two chunks, forget. No
         more than one chunk is made at a time (TK-383)."""
         self._feed()
-        size = max(1, min(OUTBOX_ROWS_AT_A_TIME, self.bound))
+        size = max(1, min(CHANGES_AT_A_TIME, self.bound))
         return self._chunks(unheard.drain(self.session, self.store_id, size))
 
     def _chunks(self, chunks: Iterator[list[unheard.Heard]]) -> Iterator[list[unheard.Heard]]:
@@ -1082,7 +1064,7 @@ class Overlay:
 
     def send(self) -> None:
         """Write everything that waits: rows that go before the rows they point to, new rows
-        after them, the outbox last."""
+        after them. The flips are handed on first."""
         if not self.waiting:
             return
         if self.torn:
@@ -1090,15 +1072,11 @@ class Overlay:
         self.sends += 1
         self.torn = True                                 # until all of it is there
         with self.ours():
-            # An outbox row names its two nodes: read before one of them is deleted below.
-            self.know(i for s, o, _ in self.flips for i in (s, o))
             self._feed()                # whatever becomes of the rows: a cascade hears them
             self._send_edges()
             self._send_records()
             self._send_nodes()
             self._insert_edges()
-            self._send_flips()
-            self.fed = 0
         self.torn = False
         self.made.clear()                                # they have rows of their own now
         self.recorder.clear()
@@ -1231,11 +1209,6 @@ class Overlay:
             self.session.flush()
             self.dead.clear()
             self.dead_keys.clear()
-
-    def _send_flips(self) -> None:
-        core.insert_rows(self.session, _outbox, ('store_id', *Flip._fields),
-                         [(self.store_id, *self._flip(*f)) for f in self.flips])
-        self.flips.clear()
 
     def forget(self) -> None:
         """Let go of what was read. No row may wait."""

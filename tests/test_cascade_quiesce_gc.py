@@ -11,11 +11,11 @@ wildcards raised, on the REMOVE,
 WHY IT HAPPENED. A reconcile's step (5) may collect a recorded-subject node
 (``DeltaProcessor._gc_subject_node``). That demotes the node and hands it to
 ``WildcardIndex._maybe_remove_bridges``, whose strip contracts ref-counted closure edges
-and EMITS outbox rows -- after the round's frontier snapshot, and on the last budgeted
+and makes new CHANGES -- after the round's frontier snapshot, and on the last budgeted
 round nothing drains them. The rows are honest, balanced retractions (rows #13/#14/#15
 exactly retract #7/#5/#6 on node 9, measured 2026-09-17) but membership-NEUTRAL, so the
 derived key they map back to is ALREADY at its fixpoint. The old check tested a SYNTACTIC
-proxy -- "no outbox row above the final frontier maps to a derived key" -- for the
+proxy -- "no change after the last frontier maps to a derived key" -- for the
 SEMANTIC property it wanted, "no derived key is stale". Late GC emission pulls them apart.
 
 WHY THESE THREE TESTS, AND NOT THE OBVIOUS ONE. Two weaker pins were tried and rejected:

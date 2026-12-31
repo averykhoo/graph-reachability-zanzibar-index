@@ -36,7 +36,6 @@ from sqlmodel import select
 from tests.one_at_a_time import object_by_object
 from zanzibar.graphindex.invariants import check_invariants
 from zanzibar.graphindex.models import Node, Residue
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from tests.oracle import Oracle, t as ot
 from tests.wildcard_helpers import make_wildcard_index
@@ -82,14 +81,13 @@ class _Harness:
         self.proc = DeltaProcessor(self.widx, self.rs.compiled)
 
     def apply(self, raw, op):
-        wm = outbox_watermark(self.session, 'reg14')
         sp = Ellipsis if raw[0] == '...' else raw[0]
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         fn = self.widx.add_tuple if op == 'add' else self.widx.remove_tuple
         for d in self.rs.apply(triple):
             fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-        self.proc.run_cascade(wm)
+        self.proc.run_cascade()
         self.session.commit()
 
     def dangling_residue_ids(self):

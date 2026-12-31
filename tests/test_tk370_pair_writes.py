@@ -5,7 +5,7 @@ write that was cut off part way.
 After each write this module compares the store's pairs with both counts, nodes, residues and
 references by NAME with a bulk build of its own tuple log, holds the stored counts to
 ``count_referee.py`` (the closure of the direct counts, one reference of a node for each direct
-edge at it), the new outbox rows to the pairs that appeared and went, asks every question of it
+edge at it), the reported changes to the pairs that appeared and went, asks every question of it
 and of ``tests/oracle.py``, and reads the four pair tables against each other. Rows of ids are
 cut small and few pairs may wait, so that one write is sent in many pieces and crosses borders.
 Runs on SQLite, and on PostgreSQL with ``ZANZIBAR_TEST_DSN``.
@@ -39,6 +39,7 @@ from sqlmodel import Session
 
 from tests import count_referee
 from tests import test_tk366_pair_path as tk366
+from tests.changes import SEEN
 from tests.dbengine import (_sqlite_file_engine, another_engine, rdbms_dsn, rdbms_required,
                             requires_rdbms, shared_engine)
 from tests.oracle import Oracle, OracleTuple
@@ -46,8 +47,7 @@ from tests.test_tk364_pairsets import SMALL
 from zanzibar.graphindex import ReachabilityIndex, WildcardIndex, core, overlay
 from zanzibar.graphindex import pairaudit, pairfacts, pairsets, residuesets
 from zanzibar.graphindex.invariants import InvariantViolation, check_i14_delta
-from zanzibar.graphindex.outbox import outbox_watermark
-from zanzibar.graphindex.models import (DeltaOutbox, IndexEntity, IndexStore, Node,
+from zanzibar.graphindex.models import (IndexEntity, IndexStore, Node,
                                         ReachFamily, ReachIn, ReachOut, ReachWhere, Residue,
                                         ResidueBySubject)
 from zanzibar.graphindex.processor import DeltaProcessor
@@ -56,7 +56,7 @@ from zanzibar.schema.errors import AdmissionRejected, InterruptedWrite
 from zanzibar.store import Store, build_index, rebuild_index
 from zanzibar.store.apply import advance_index
 
-pytestmark = pytest.mark.filterwarnings('ignore')
+pytestmark = [pytest.mark.filterwarnings('ignore'), pytest.mark.usefixtures('changes')]
 
 DSL = '''
 model
@@ -237,21 +237,17 @@ def state(session, store_id) -> dict:
     }
 
 
-class Outbox:
-    """The outbox rows a store has got since the last call, by name."""
+class Reported:
+    """The changes a store has reported since the last call, by name."""
 
-    def __init__(self, session, store_id):
-        self.session, self.store_id, self.seen = session, store_id, 0
+    def __init__(self, store_id):
+        self.store_id, self.seen = store_id, SEEN.mark()
 
     def new(self) -> list[tuple]:
-        t = DeltaOutbox.__table__
-        rows = self.session.connection().execute(
-            select(t).where(t.c.store_id == self.store_id, t.c.id > self.seen)
-            .order_by(t.c.id)).mappings().all()
-        if rows:
-            self.seen = rows[-1]['id']
-        return [(r['action'], r['subject_predicate'], r['subject_type'], r['subject_name'],
-                 r['object_predicate'], r['object_type'], r['object_name']) for r in rows]
+        rows = SEEN.of(self.store_id, self.seen)
+        self.seen = SEEN.mark()
+        return [(c.action, c.subject_predicate, c.subject_type, c.subject_name,
+                 c.object_predicate, c.object_type, c.object_name) for c in rows]
 
 
 # --------------------------------------------------------------------------- #
@@ -277,11 +273,11 @@ BUILT = ('pairs', 'nodes', 'residues', 'refs')
 
 
 def _flipped(before: dict, after: dict, rows: list) -> None:
-    """The outbox rows of one write net out to the pairs that appeared less those that went."""
+    """The changes reported for one write net out to the pairs that appeared less those that went."""
     net: Counter = Counter()
     for action, *ends in rows:
         net[tuple(ends)] += 1 if action == 'ADDED' else -1
-    # an outbox row does not say which of the two wildcard nodes of a name it means
+    # a change does not say which of the two wildcard nodes of a name it means
     want: Counter = Counter()
     for sign, pairs in ((1, after), (-1, before)):
         for s, o in pairs:
@@ -302,8 +298,7 @@ class Twins:
         session.commit()
         for tup in start:
             self.write('add', tup)
-        self.outbox = Outbox(session, 'sets')
-        self.outbox.new()
+        self.reported = Reported('sets')
         self.before = state(session, 'sets')['pairs']
 
     def write(self, op, tup) -> bool:
@@ -313,6 +308,8 @@ class Twins:
             if not self.sync:
                 self.store.catch_up()
         except (AdmissionRejected, ValueError):
+            if hasattr(self, 'reported'):
+                self.reported.new()          # what the refused write reported is rolled back
             return False
         (self.stored.add if op == 'add' else self.stored.discard)(tup)
         return True
@@ -324,7 +321,7 @@ class Twins:
         built = fresh(self.session, 'sets')
         for part in BUILT:
             assert got[part] == built[part], part
-        flips = self.outbox.new()
+        flips = self.reported.new()
         _flipped(self.before, got['pairs'], flips)
         self.before = got['pairs']
         with warnings.catch_warnings():
@@ -451,15 +448,15 @@ type doc
             assert store.widx.check(*pair[0][:3], *pair[1][:3]) is (counts is not None)
 
 
-def test_the_same_history_gives_the_same_outbox_order(tmp_path, monkeypatch):
-    """The order of the outbox rows is fixed by the history alone."""
+def test_the_same_history_gives_the_same_order_of_changes(tmp_path, monkeypatch):
+    """The order of the reported changes is fixed by the history alone."""
     _small(monkeypatch, bound=3)
     said = []
     for run in range(2):
         e = shared_engine(tmp_path, f'order{run}.db')
         with Session(e) as s:
             twins = Twins(s)
-            box, got = Outbox(s, 'sets'), []
+            box, got = Reported('sets'), []
             r = random.Random(3)
             for _ in range(30):
                 tup = r.choice(POOL)
@@ -514,12 +511,11 @@ def _graph_write(widx, proc, rules, op, tup):
     sp = ... if tup[0] == '...' else tup[0]
     triple = RelationalTriple(Entity(tup[1], tup[2]), tup[3], Entity(tup[4], tup[5]), sp)
     with widx.idx._write_call():
-        mark = outbox_watermark(widx.idx.session, widx.idx.store_id)
         for d in rules.apply(triple):
             write = widx.add_tuple if op == 'add' else widx.remove_tuple
             write(d.subject_predicate if d.subject_predicate is not ... else '...',
                   d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-    proc.run_cascade(mark)
+    proc.run_cascade()
 
 
 def _drive_built(twins, s, r, seen):
@@ -529,7 +525,7 @@ def _drive_built(twins, s, r, seen):
     with warnings.catch_warnings():
         warnings.simplefilter('ignore')
         source = Store(s, 'src', sync=False)
-    box = Outbox(s, 'sets')
+    box = Reported('sets')
     box.new()
     before = state(s, 'sets')['pairs']
     for _ in range(30):
@@ -579,7 +575,7 @@ def test_remove_node(engine, monkeypatch, bound):
         derived = widx.schema_info.derived_families
         keys = sorted(_key(n) for n in _nodes(s, 'sets').values())
         r = random.Random(bound)
-        box = Outbox(s, 'sets')
+        box = Reported('sets')
         box.new()
         gone, ended = 0, Counter()
         for key in r.sample(keys, len(keys)):
@@ -589,9 +585,8 @@ def test_remove_node(engine, monkeypatch, bound):
             before = state(s, 'sets')['pairs']
             try:
                 with widx.idx._write_call():
-                    mark = outbox_watermark(s, 'sets')
                     widx.idx.remove_node(predicate, type_, name)
-                proc.run_cascade(mark)
+                proc.run_cascade()
             except Exception as exc:                            # noqa: BLE001
                 ended[type(exc).__name__] += 1
                 s.rollback()
@@ -1120,11 +1115,9 @@ def test_no_statement_of_a_write_walks_a_table_without_statistics(tmp_path, monk
                 if _WALK.search(row[3]):
                     walks[' '.join(statement.split())] = row[3]
     assert len(said) > 30
-    # Two that are not of the set form, and the same on rows: the outbox's newest row, which
-    # the plan reads from the end of the index; and every node of one name
+    # One that is not of the set form, and the same on rows: every node of one name
     # (``Overlay.nodes_of``), which walks the store's nodes without statistics (docs, row TK-370).
-    known = ('ORDER BY zanzibar_delta_outbox_v2.id DESC LIMIT ? OFFSET ?',
-             'zanzibar_node_v2.type = ? AND zanzibar_node_v2.name = ? AND zanzibar_node_v2.wildcard = ?')
+    known = ('zanzibar_node_v2.type = ? AND zanzibar_node_v2.name = ? AND zanzibar_node_v2.wildcard = ?')
     assert not {q: how for q, how in walks.items() if not q.endswith(known)}, walks
 
 

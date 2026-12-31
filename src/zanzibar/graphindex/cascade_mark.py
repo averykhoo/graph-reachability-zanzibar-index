@@ -32,7 +32,7 @@ waiver ``_cascade_check_waived``, census-pinned.
 
 What it does NOT prove (the bound). It shows that a cascade was CALLED after the last
 unpaired write in the transaction, not that it was called correctly: a cascade run through
-any processor on the same session and store id clears the mark. It never reads the outbox. It
+any processor on the same session and store id clears the mark. It
 cannot see writes made through a bare ``ReachabilityIndex`` (which is schema-blind), a
 ``Session`` shared across threads (against the one-Session-per-thread rule, the threads
 then share one mark), or a commit or a savepoint issued on the raw ``Connection`` rather

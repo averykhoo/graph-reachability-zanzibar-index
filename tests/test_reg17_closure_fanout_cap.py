@@ -32,7 +32,7 @@ from zanzibar.graphindex import ReachabilityIndex, IndexStore
 from zanzibar.graphindex.core import (DEFAULT_MAX_CLOSURE_FANOUT, MAX_CLOSURE_FANOUT_ENV,
                            resolve_max_closure_fanout)
 from zanzibar.graphindex.invariants import check_invariants, snapshot_rows
-from zanzibar.graphindex.models import DeltaOutbox, Node
+from zanzibar.graphindex.models import Node
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.store import Store
 from zanzibar.graphindex.invariants import InvariantViolation
@@ -73,8 +73,7 @@ def _hub(idx, n_anc: int, n_desc: int):
 
 def _counts(session):
     return (sum(1 for _ in iter_pairs(session, 's')),
-            session.exec(select(func.count()).select_from(Node)).one(),
-            session.exec(select(func.count()).select_from(DeltaOutbox)).one())
+            session.exec(select(func.count()).select_from(Node)).one())
 
 
 # --------------------------------------------------------------------------- #
@@ -141,7 +140,7 @@ def test_rejection_leaves_no_partial_state():
     with pytest.raises(AdmissionRejected):
         idx.add_edge('p', 't', 's', 'p', 't', 'o')
 
-    # nothing written at all -- not even the outbox rows the expansion would emit
+    # nothing written at all -- no part of the expansion
     assert _counts(session) == counts_before
     session.rollback()
     assert _counts(session) == counts_before

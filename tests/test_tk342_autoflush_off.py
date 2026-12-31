@@ -42,7 +42,7 @@ module run whole on SQLite (S17, S24: 62 passed unmutated; the others: 61, befor
   S24 and ``Store`` -> ``28 failed``: ``assert False is True``.
   S16 S11 and ``build.py``, ``adopt`` -> ``21 failed``: ``UNIQUE constraint failed:
       zanzibar_edge.store_id, ...``.
-  S17 the checkers and ``prune_outbox`` -> ``2 failed``.
+  S17 the checkers -> ``2 failed``.
   S20 ``Store.check`` decorated / S21 ``SetEngine.add_tuple`` flushing -> ``2 failed`` / ``1
       failed``: ``NOT NULL constraint failed: tk342_app_row.needed``.
 """
@@ -71,8 +71,7 @@ from tests.oracle import Oracle, OracleTuple
 from tests.parity import ParityEngine
 from zanzibar import AdmissionRejected, CascadeNotRun, SchemaMismatch
 from zanzibar._autoflush import own_autoflush
-from zanzibar.graphindex import (DeltaProcessor, IndexStore, Node, outbox_watermark,
-                                 prune_outbox)
+from zanzibar.graphindex import DeltaProcessor, IndexStore, Node
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
                                             check_residue_hygiene, install_paranoia,
                                             snapshot_rows)
@@ -270,14 +269,13 @@ class _Graph:
         self.proc = DeltaProcessor(self.widx, self.ruleset.compiled)
 
     def apply(self, op, t):
-        wm = outbox_watermark(self.session, 'x')
         triple = RelationalTriple(Entity(t[1], t[2]), t[3], Entity(t[4], t[5]),
                                   Ellipsis if t[0] == '...' else t[0])
         for d in self.ruleset.apply(triple):
             pred = '...' if d.subject_predicate is Ellipsis else d.subject_predicate
             getattr(self.widx, f'{op}_tuple')(pred, d.subject.type, d.subject.name,
                                               d.relation, d.object.type, d.object.name)
-        self.proc.run_cascade(wm)
+        self.proc.run_cascade()
 
 
 @pytest.mark.parametrize('seed', range(4))
@@ -298,9 +296,6 @@ def test_the_graph_index_by_hand(session, seed):
     g.proc.audit_fixpoint()
     assert not session.new and not session.dirty and not session.deleted
     session.commit()
-    assert prune_outbox(session, 'x', outbox_watermark(session, 'x')) > 0
-    session.commit()
-    assert _wrong(g.widx.check, MIXED, have, MIXED_GRID) == []
 
 
 def test_a_write_the_index_refuses_leaves_nothing_pending(session):
@@ -696,7 +691,7 @@ UNDECORATED = {
         CORE: 'is_sqlite take_row_write_lock probe_store_write_lock '
               'assert_write_lock_effective try_row_write_lock is_read_only analyze_table one_state '
               'hold_one_state lock_store_row',
-        LOAD: 'reserve_node_ids load_rows next_id_past',
+        LOAD: 'reserve_node_ids load_rows',
         STATEMENT: 'rows_by_id insert_rows update_rows rows_by_key upsert_rows delete_by_key',
         MEMORY: 'side_engine', OWN: 'side_session'},
     'graphindex.core.ReachabilityIndex': {
@@ -708,18 +703,15 @@ UNDECORATED = {
     'graphindex.invariants': {
         MEMORY: ('paranoia_level defer_post_commit_violations raise_post_commit_violation '
                  'note_edge_flips note_node_writes note_bulk_load watches_residues '
-                 'note_residue_writes note_implicit'),
+                 'note_residue_writes note_implicit heard_set note_built'),
         READS: 'install_paranoia'},
     'graphindex.invariants.ParanoiaGuard': {
-        MEMORY: 'after_transaction_end note_flush raise_to',
+        MEMORY: ('after_soft_rollback after_transaction_create after_transaction_end '
+                 'forget_directions note_flush raise_to'),
         READS: '__init__',
         'flushes first, then calls decorated checkers': 'before_commit',
         'reads on a session of its own': 'after_commit'},
     'graphindex.overlay': {MEMORY: 'opened refuse_open rows_changed', 'flushes first': 'write_call'},
-    'graphindex.outbox': {
-        'outbox rows are Core inserts, never pending':
-            'outbox_watermark outbox_rows drain_deltas rows_since_snapshot '
-            'write_snapshot_marker'},
     'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
     'graphindex.pairreads': {
         READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '

@@ -399,12 +399,6 @@ def python_bulk_graph_state(schema_text: str, tuples, object_wildcards=()) -> di
     states are compared EXACTLY — multiplicity on BOTH arms — by
     `test_conformance_bulk_state.py`, and the bulk state is diffed against the
     Lean model directly under the usual projections.
-
-    Out of scope here, by design: the outbox. The bulk path writes exactly one
-    `SNAPSHOT` row for the whole build, whereas the incremental path's outbox is
-    a per-write delta history; neither is part of the
-    canonical state this gate compares (Lean's `graph-state` dump has no outbox
-    channel).
     """
     from formal.conformance.backends import bulk_build_drive
 

@@ -132,14 +132,6 @@ def _old_graph_index_of(session: Session, source_store_id: str) -> str | None:
                              'where source_store_id = :s limit 1'), {'s': source_store_id}).scalar()
 
 
-def _old_outbox_head(session: Session) -> int:
-    """The highest id of the 0.1.x delta outbox, of any store; 0 without one."""
-    conn = session.connection()
-    if not sa_inspect(conn).has_table('zanzibar_delta_outbox'):
-        return 0
-    return conn.execute(text('select max(id) from zanzibar_delta_outbox')).scalar() or 0
-
-
 class TablesOutdated(ZanzibarError, RuntimeError):
     """Not raised by this version. 0.1.x raised it for a SQLite ``zanzibar_node`` table made by
     0.0.x without ``AUTOINCREMENT``, which can reuse a deleted node's id. The graph index's node

@@ -527,7 +527,7 @@ def _boom(*_):
 
 
 def test_a_failed_rebuild_leaves_the_old_index(engine):
-    """Broken off after the last pair is written: everything is as it was, the outbox and the
+    """Broken off after the last pair is written: everything is as it was, the
     names' numbers too."""
     with Session(engine) as s:
         _seed_source(s, 'src', _PAGES, frozenset(), _FEW)
@@ -689,7 +689,7 @@ def test_a_loader_error_is_sqlalchemys(engine):
 @pytest.mark.parametrize('level', ['full', 'residue'])
 def test_the_paranoia_guard_hears_of_a_build(session, level):
     """The rows go past the session's listeners, so the builder must tell the guard. ``full``: a
-    pair too many is found although no outbox row names it. ``residue``: a missing crossing node
+    pair too many is found although no report names it. ``residue``: a missing crossing node
     of a type is found although no flush named it."""
     from zanzibar.graphindex.invariants import install_paranoia
     owc = frozenset({('folder', 'viewer'), ('folder', 'parent')})
@@ -705,11 +705,11 @@ def test_the_paranoia_guard_hears_of_a_build(session, level):
         heard = []
 
         def look(*args):
-            heard.append((guard.verify_all, set(guard.i14_types)))
+            heard.append(set(guard.i14_types))
         with pytest.MonkeyPatch.context() as patch:
             patch.setattr(store_build, '_require_quiescent', look)
             build_index(session, 'src', index_store_id='idx')
-    assert heard == [(True, {'folder'})]
+    assert heard == [{'folder'}]
 
 
 def test_refusals_are_those_of_the_other_builder(session):

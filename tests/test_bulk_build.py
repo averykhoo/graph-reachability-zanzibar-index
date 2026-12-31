@@ -8,9 +8,6 @@ built TWICE from that one snapshot: once with ``build_index(..., bulk=False)`` (
 incremental reference loop) and once with ``bulk=True`` (the new builder). The three
 canonical projections -- nodes / edges / residues, keyed by NATURAL keys and
 never raw ids -- must be exactly equal, with a precise diff printed on any divergence.
-The outbox is the one difference by design (2026-12-24): the incremental load writes one
-ADDED row per pair, compared with the bulk-built pairs, and the bulk build one SNAPSHOT row
-(``tests/test_outbox_snapshot.py``).
 
 The comparison's strictness IS the deliverable: a divergence must fail loudly with the
 differing keys, never be papered over. On top of equality, the I1-I13 invariant checker
@@ -19,7 +16,6 @@ independent oracle on the wildcard and boolean schemas.
 """
 
 import json
-from collections import Counter
 from pathlib import Path
 
 import pytest
@@ -28,7 +24,7 @@ from sqlmodel import Session, SQLModel, create_engine, select
 from zanzibar.schema import AdmissionRejected
 from zanzibar.store import TupleSource, build_index, save_schema
 from zanzibar.graphindex.invariants import check_invariants, snapshot_rows
-from zanzibar.graphindex.models import DeltaOutbox, Node, Residue
+from zanzibar.graphindex.models import Node, Residue
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.setengine.models import RelationTuple
 from tests.oracle import Oracle, OracleTuple
@@ -494,22 +490,6 @@ def _residues_proj(session: Session, store_id: str) -> dict:
     return out
 
 
-def _outbox_proj(session: Session, store_id: str) -> Counter:
-    rows = session.exec(select(DeltaOutbox).where(DeltaOutbox.store_id == store_id)).all()
-    return Counter(
-        ((r.subject_type, r.subject_name, r.subject_predicate),
-         (r.object_type, r.object_name, r.object_predicate), r.action)
-        for r in rows)
-
-
-def _added_per_pair(session: Session, store_id: str) -> Counter:
-    """What an add-only load emits for this closure: one ADDED row per stored pair."""
-    ident = {n.id: (n.type, n.name, n.predicate) for n in session.exec(
-        select(Node).where(Node.store_id == store_id)).all()}
-    return Counter((ident[e.subject_id], ident[e.object_id], 'ADDED')
-                   for e in iter_pairs(session, store_id))
-
-
 def _assert_projection_equal(inc, bulk, kind: str, corpus: str) -> None:
     if inc == bulk:
         return
@@ -693,12 +673,6 @@ def test_bulk_build_identical_to_incremental(session, corpus):
                              _edges_proj(session, bulk_store), 'edges', name)
     _assert_projection_equal(_residues_proj(session, inc_store),
                              _residues_proj(session, bulk_store), 'residues', name)
-    # (4) The outbox: one ADDED per pair on the incremental side, one marker on the bulk side.
-    _assert_projection_equal(_outbox_proj(session, inc_store),
-                             _added_per_pair(session, bulk_store), 'outbox', name)
-    assert _outbox_proj(session, bulk_store) == Counter(
-        {(('', '', ''), ('', '', ''), 'SNAPSHOT'): 1}), f'[{name}] bulk outbox'
-
     # The DP is genuinely exercised: multi-path diamonds give indirect counts > 1.
     edges = _edges_proj(session, bulk_store)
     max_indirect = max((v[1] for v in edges.values()), default=0)

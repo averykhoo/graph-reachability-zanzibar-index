@@ -72,7 +72,7 @@ src/zanzibar/graphindex/
   core.py                ReachabilityIndex: ref-counted closure, cycle pre-check,
                          _lock_store writer serialization
   overlay.py             Overlay: the rows of one write call, worked out in memory and sent
-                         to the database once (edges, nodes, residues, outbox rows, names)
+                         to the database once (edges, nodes, residues, names)
   wildcard.py            WildcardIndex facade: bridges, ≤4-probe check (one SQL stmt),
                          derived read path (edge + residue), lookups
   processor.py           DeltaProcessor: stratified IVM cascade for boolean relations
@@ -80,9 +80,9 @@ src/zanzibar/graphindex/
   id_map.py              the numbers of the index's names (zanzibar_index_entity_v2), one
                          generation per build; lookup_bitmap answers in them
   cascade_mark.py        marks a cascade that has not finished, so a commit cannot store it
-  outbox.py              DeltaOutbox helpers: watermark / rows / drain_deltas / SNAPSHOT row
-  invariants.py          I1-I13 checker, paranoia mode, delta-scoped verifier
-  models.py              Store / Node / Residue / DeltaOutbox; the pair sets
+  unheard.py             what the transaction changed, held in memory until the cascade takes it
+  invariants.py          I1-I13 checker, paranoia mode, the check of what the cascade was told
+  models.py              Store / Node / Residue; the pair sets
   closure_stream.py      ClosureBuilder: the whole closure from the tuples, object by
                          object, with set operations (no SQL)
   bulk_build.py          build_index's bulk path: feeds ClosureBuilder and writes the rows

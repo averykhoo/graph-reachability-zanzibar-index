@@ -5,12 +5,7 @@ Same contract: cProfile plus counters keyed to each candidate's own claim, over 
 reviewed `scale_bench` datasets, and **it implements nothing**. The split mirrors the
 repo's existing `scale_bench` / `bulk_scale_bench` division rather than growing one file.
 
-  paranoia     R6-7   share of commit time in _check_outbox_sanity, and the GROWTH curve
-                      that decides its O(N^2) claim (early-quartile vs late-quartile cost)
-               R6-8   share in verify_outbox_deltas; BFS count vs distinct sources
   graph-write  R6-9   node SELECTs per write (the write-tail re-SELECT)
-               R6-16  outbox rows emitted on a schema with NO derived relations, and
-                      their share of write statements
   cascade      R6-10  _stored_tupleset_subjects calls + cum time per boolean write
                R6-11  _residue_cache_scope SCOPES ENTERED (cache torn down between
                       reconciles) — cProfile ncalls halved, see _ctxmgr_entries
@@ -19,19 +14,13 @@ repo's existing `scale_bench` / `bulk_scale_bench` division rather than growing 
                R6-14  stored tupleset/userset re-enumeration in backfill
                R6-15  topo-sort share of bulk build
 
-⚠ Two framing facts that bound several of these BEFORE any number is read:
+⚠ A framing fact that bounds these BEFORE any number is read:
 
-* **`R6-7` and `R6-8` run only at `PARANOIA_FULL`.** Production defaults to `off` and the
-  recommended tier is `residue` (CLAUDE.md), neither of which reaches them; benchmarks
-  disable paranoia outright. Their entire ceiling is GATE/TEST wall-clock. That is not
-  nothing — the gate is tiled around a 10-min cap — but it is not a production win, and
-  the audit's own verifier downgraded both on exactly this ground.
 * **In-memory SQLite** understates per-statement cost (no RTT). Statement COUNTS and call
   counts transfer to PostgreSQL; seconds do not.
 
 Run:
 
-    python -m benchmarks.profile_r6_write --target paranoia    --scale 60
     python -m benchmarks.profile_r6_write --target graph-write --scale 150
     python -m benchmarks.profile_r6_write --target cascade     --scale 40
     python -m benchmarks.profile_r6_write --target bulk        --scale 400
@@ -49,7 +38,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sqlmodel import select
 
 from benchmarks import scale_bench as sb
 from benchmarks._harness import build_graph
@@ -58,104 +46,11 @@ from benchmarks.profile_r6 import (StmtCounter, _banner, _ctxmgr_entries, _find,
 
 
 # ---------------------------------------------------------------------------
-# Target: paranoia  (R6-7, R6-8)
-# ---------------------------------------------------------------------------
-
-def target_paranoia(scale, commit_every):
-    """The decisive question for R6-7 is not its SHARE but its GROWTH.
-
-    `_check_outbox_sanity` rescans the whole outbox per commit and the outbox is
-    append-only, so the claim is that per-commit cost rises with total historical
-    writes -- O(N^2) over a run. A share alone cannot distinguish that from a large
-    constant; comparing the first quartile of commits against the last can.
-    """
-    _banner(f'paranoia — gdrive/graph scale={scale}, commit_every={commit_every}, '
-            f'PARANOIA_FULL   [R6-7, R6-8]')
-    spec = sb.WORKLOADS['gdrive']
-    tuples = list(spec['gen'](scale))
-    print(f'  dataset: {len(tuples):,} raw tuples  (paranoia=True — the tests/ default)')
-
-    def work():
-        return build_graph(spec['schema'], spec['shapes'], tuples,
-                           paranoia=True, commit_every=commit_every)
-
-    (widx, ntup), stats, table = _profile(work)
-    rows = _rows(stats)
-    wall = max(ct for (_n, _t, ct) in rows.values()) if rows else 0.0
-
-    ob_n, ob_t, ob_c = _find(rows, func='_check_outbox_sanity', file_frag='src/zanzibar/graphindex/invariants.py')
-    vf_n, vf_t, vf_c = _find(rows, func='verify_outbox_deltas', file_frag='src/zanzibar/graphindex/invariants.py')
-    ci_n, ci_t, ci_c = _find(rows, func='check_invariants', file_frag='src/zanzibar/graphindex/invariants.py')
-
-    from zanzibar.graphindex.models import DeltaOutbox
-    nob = len(widx.idx.session.exec(select(DeltaOutbox).where(
-        DeltaOutbox.store_id == widx.idx.store_id)).all())
-
-    print(f'\n  wall (profiled)       : {wall:.2f} s')
-    print(f'  outbox rows at end    : {nob:,}')
-    print(f'  check_invariants      : {ci_n:,} calls, {ci_c:.2f} s cum  ({_pct(ci_c, wall)})')
-    print(f'  _check_outbox_sanity  : {ob_n:,} calls, {ob_c:.2f} s cum  ({_pct(ob_c, wall)})  <- R6-7')
-    print(f'  verify_outbox_deltas  : {vf_n:,} calls, {vf_c:.2f} s cum  ({_pct(vf_c, wall)})  <- R6-8')
-    print('\n' + table)
-
-    # --- the growth curve (unprofiled: cProfile's overhead is per-call, and we are
-    # comparing early calls against late ones, so it must not be in the measurement)
-    print('  GROWTH — per-commit wall time as the outbox accumulates')
-    session2, widx2 = _fresh_paranoid_graph(spec)
-    from zanzibar.schema import parse_openfga_schema, Entity, RelationalTriple
-    ruleset = parse_openfga_schema(spec['schema'], object_wildcard_shapes=spec['shapes'])
-    per = []
-    n = 0
-    for raw in tuples:
-        sp = Ellipsis if raw[0] == '...' else raw[0]
-        tr = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
-        for d in ruleset.apply(tr):
-            widx2.add_tuple('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
-                            d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-        n += 1
-        if n % commit_every == 0:
-            t0 = time.perf_counter()
-            widx2.idx.session.commit()
-            per.append(time.perf_counter() - t0)
-    if len(per) >= 8:
-        q = len(per) // 4
-        first, last = sum(per[:q]) / q, sum(per[-q:]) / q
-        ratio = last / first if first else float('inf')
-        print(f'    commits           : {len(per):,}')
-        print(f'    first quartile    : {first * 1000:.2f} ms/commit')
-        print(f'    last  quartile    : {last * 1000:.2f} ms/commit')
-        print(f'    growth ratio      : {ratio:.2f}x  (1.0 = flat; >1 = cost rises with history)')
-    else:
-        first = last = ratio = None
-        print('    (too few commits to quartile — raise --scale)')
-
-    _verdict('R6-7',
-             'I10 outbox sanity rescans the ENTIRE outbox per commit; cost grows with '
-             'total historical writes (PARANOIA_FULL only — never production)',
-             f'{_pct(ob_c, wall)} of a paranoid build over {nob:,} outbox rows; '
-             + (f'per-commit cost {ratio:.2f}x from first to last quartile' if ratio else 'growth not sampled'),
-             None if ratio is None else (ratio > 1.5 or ob_c / wall > 0.10))
-    _verdict('R6-8',
-             'delta verifier runs one BFS per flipped PAIR instead of per distinct source '
-             '(PARANOIA_FULL only — gate wall-clock, not production)',
-             f'{_pct(vf_c, wall)} of a paranoid build ({vf_n:,} calls)',
-             vf_c / wall > 0.10 if wall else None)
-    return {'wall': wall, 'outbox_rows': nob, 'growth': ratio}
-
-
-def _fresh_paranoid_graph(spec):
-    from tests.wildcard_helpers import make_wildcard_index
-    from zanzibar.schema import parse_openfga_schema
-    ruleset = parse_openfga_schema(spec['schema'], object_wildcard_shapes=spec['shapes'])
-    return make_wildcard_index(ruleset.schema_info, store_id='par', paranoia=True)
-
-
-# ---------------------------------------------------------------------------
-# Target: graph-write  (R6-9, R6-16)
+# Target: graph-write  (R6-9)
 # ---------------------------------------------------------------------------
 
 def target_graph_write(scale):
-    _banner(f'graph-write — gdrive/graph scale={scale} (NO derived relations)   [R6-9, R6-16]')
+    _banner(f'graph-write — gdrive/graph scale={scale} (NO derived relations)   [R6-9]')
     spec = sb.WORKLOADS['gdrive']
     tuples = list(spec['gen'](scale))
 
@@ -185,9 +80,7 @@ def target_graph_write(scale):
     rows = _rows(stats)
     wall = max(ct for (_n, _t, ct) in rows.values()) if rows else 0.0
 
-    from zanzibar.graphindex.models import DeltaOutbox
     from zanzibar.graphindex.pairstore import stored_pairs
-    nob = len(session.exec(select(DeltaOutbox).where(DeltaOutbox.store_id == 'gw')).all())
     nedge = sum(1 for _ in stored_pairs(session, 'gw'))
 
     db_n, db_t, db_c = _find(rows, func='_db_node', file_frag='src/zanzibar/graphindex/core.py')
@@ -201,21 +94,13 @@ def target_graph_write(scale):
           f'{_pct(db_c, wall)})   <- R6-9')
     print(f'  _load_nodes batches   : {ln_n:,}  ({_pct(ln_c, wall)})')
     print(f'  edge rows          : {nedge:,}')
-    print(f'  OUTBOX rows emitted   : {nob:,}  on a schema with NO derived relations  <- R6-16')
-    print(f'      -> outbox rows per closure edge: {nob / max(nedge, 1):,.2f}')
     print('\n' + table)
 
     _verdict('R6-9',
              'write tail re-SELECTs the two nodes it just batch-loaded',
              f'{db_n / nwrites:,.2f} _db_node point SELECTs per raw write, {_pct(db_c, wall)} of build',
              db_c / wall > 0.10 if wall else None)
-    _verdict('R6-16',
-             'every closure flip writes a denormalized outbox row even on schemas with '
-             'no derived relations (nothing consumes them)',
-             f'{nob:,} outbox rows for {nedge:,} closure edges on a schema whose compiled '
-             f'plans are empty',
-             nob > 0)
-    return {'stmts_per_write': ctr.total / nwrites, 'outbox_rows': nob, 'edges': nedge}
+    return {'stmts_per_write': ctr.total / nwrites, 'edges': nedge}
 
 
 # ---------------------------------------------------------------------------
@@ -242,12 +127,10 @@ def _cascade_fixture(spec, scale, incr):
 def _cascade_cycles(widx, ruleset, proc, extra, on_cascade=None):
     """`incr` write + run_cascade + commit cycles — the path
     `tests/test_matrix.py::GraphBackend.apply` uses (synchronous v1)."""
-    from zanzibar.graphindex.outbox import outbox_watermark
     from zanzibar.schema import Entity, RelationalTriple
     session = widx.idx.session
     n = 0
     for raw in extra:
-        wm = outbox_watermark(session, widx.idx.store_id)
         sp = Ellipsis if raw[0] == '...' else raw[0]
         tr = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         for d in ruleset.apply(tr):
@@ -256,7 +139,7 @@ def _cascade_cycles(widx, ruleset, proc, extra, on_cascade=None):
                            d.object.type, d.object.name)
         if on_cascade is not None:
             on_cascade()
-        proc.run_cascade(wm)
+        proc.run_cascade()
         if on_cascade is not None:
             on_cascade()
         session.commit()
@@ -283,7 +166,7 @@ def target_cascade(scale, incr):
     state with `DeltaProcessor.backfill()` — the OFFLINE path. `reconcile_subject` was
     called **0 times**, so R6-11 and R6-12 came back INCONCLUSIVE against a run that
     never executed the code they describe. The measured path has to be the one
-    `tests/test_matrix.py::GraphBackend.apply` uses: write, then `run_cascade(wm)` in
+    `tests/test_matrix.py::GraphBackend.apply` uses: write, then `run_cascade()` in
     the same transaction (synchronous v1). So: bootstrap first (unprofiled), then
     profile `incr` incremental write+cascade cycles.
 
@@ -563,7 +446,6 @@ def target_bulk(scale):
 # ---------------------------------------------------------------------------
 
 TARGETS = {
-    'paranoia': lambda a: target_paranoia(a.scale, a.commit_every),
     'graph-write': lambda a: target_graph_write(a.scale),
     'cascade': lambda a: target_cascade(a.bool_scale, a.incr),
     'bulk': lambda a: target_bulk(a.bool_scale),
@@ -575,7 +457,6 @@ def main():
     ap.add_argument('--target', default='all', choices=sorted(TARGETS) + ['all'])
     ap.add_argument('--scale', type=int, default=60, help='gdrive scale (write targets)')
     ap.add_argument('--bool-scale', type=int, default=40, help='demorgans scale (boolean targets)')
-    ap.add_argument('--commit-every', type=int, default=1, help='raw tuples per commit')
     ap.add_argument('--incr', type=int, default=40, help='incremental write+cascade cycles')
     args = ap.parse_args()
 

@@ -14,10 +14,10 @@ from sqlmodel import Session, SQLModel, create_engine, select
 
 from tests.dbengine import shared_engine
 from tests.oracle import Oracle, OracleTuple
+from tests.changes import SEEN
 from zanzibar.graphindex import IndexStore, ReachabilityIndex, WildcardIndex
 from zanzibar.graphindex.invariants import install_paranoia, snapshot_rows
 from zanzibar.graphindex.models import Node, Residue
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.pairstore import iter_pairs
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
@@ -59,7 +59,6 @@ class World:
         An exception rolls back and leaves ``stored`` as it was."""
         now = set(self.stored)
         try:
-            wm = outbox_watermark(self.session, self.store_id)
             for op, raw in ops:
                 sp = Ellipsis if raw[0] == '...' else raw[0]
                 fn = self.widx.add_tuple if op == 'add' else self.widx.remove_tuple
@@ -68,7 +67,7 @@ class World:
                     fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                        d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
                 (now.add if op == 'add' else now.discard)(raw)
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
             self.session.commit()
         except BaseException:
             self.session.rollback()
@@ -98,12 +97,13 @@ class World:
                 select(Residue).where(Residue.store_id == self.store_id)).all()}
         return snapshot_rows(self.session, self.store_id)[0], edges, residues
 
-    def outbox(self, after=0):
-        """How often each reachability flip was reported, by name, above row id ``after``."""
+    def reported(self, mark=0):
+        """How often each reachability flip was made, by name, since ``mark``
+        (``tests.changes.SEEN.mark()``; needs the ``changes`` fixture)."""
         return Counter(
             (r.action, r.subject_type, r.subject_name, r.subject_predicate,
              r.object_type, r.object_name, r.object_predicate)
-            for r in outbox_rows(self.session, self.store_id, after))
+            for r in SEEN.of(self.store_id, mark))
 
     def audit(self):
         """I9 over every live key, then undo (the audit repairs as it detects)."""

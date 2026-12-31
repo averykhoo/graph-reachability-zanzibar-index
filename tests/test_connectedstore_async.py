@@ -81,11 +81,11 @@ def test_catch_up_is_exactly_once_across_crashes(session):
     calls = {'n': 0}
     original = cs.proc.run_cascade
 
-    def flaky(wm=None):
+    def flaky():
         calls['n'] += 1
         if calls['n'] == 2:
             raise RuntimeError('injected worker crash')
-        return original(wm)
+        return original()
 
     cs.proc.run_cascade = flaky
     with pytest.raises(RuntimeError, match='injected'):

@@ -71,6 +71,15 @@ it is the place to run one against the other. New stores there are kept as sets;
 `models.py::Edge`, `pairstore.py::RowPairs` and `pairform.py::start_in_rows_form`
 (`bulk_build.py::bulk_build` with `pair_sets=False`).
 
+## The change log (removed, DEC-50)
+
+Up to `339ef32` the graph index also wrote a row for each pair that became reachable or stopped
+being so, into `zanzibar_delta_outbox_v2` (0.1.x: `zanzibar_delta_outbox`), for code that
+followed the index and for the cascade, which later took the changes from memory instead. It is
+gone; the tuple log stays. An optional, off-by-default form of the log was built and not shipped:
+the commit to go back to is named `HERE: the optional change log`
+(`git log --grep='HERE: the optional change log' claude/festive-lovelace-90qtk0`).
+
 ## How to look at an old version
 
 A shallow clone does not have the old commits, so fetch them first (git refuses `--unshallow`

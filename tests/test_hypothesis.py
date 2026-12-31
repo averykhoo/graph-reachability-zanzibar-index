@@ -8,7 +8,7 @@ Property layer (stateless):
     already assert 4-way agreement internally);
   * add-then-remove restores the exact row multiset (ids ignored), residues included;
   * permutation invariance for commuting op sets;
-  * replay: raw writes with no cascade, then ONE cascade over the outbox from zero,
+  * replay: raw writes with no cascade, then ONE cascade over all of them,
     equals the live per-op-cascaded store;
   * parser round-trip on GENERATED schemas (parse ∘ unparse ∘ parse ≡ parse);
   * a cycle the parser refuses stays refused; positive recursion compiles (TK-312);
@@ -1357,7 +1357,7 @@ def test_permutation_invariance(ast, data):
 # ``test_pderived_userset_self_ref_cascade_replay_drift`` below.
 def _replay_stores(schema, accepted):
     """The two from-zero rebuilds of one accepted op sequence: raw leaf writes with NO
-    cascade, then (a) ONE ``run_cascade(0)`` over the whole outbox, or (b) ``backfill()``
+    cascade, then (a) ONE ``run_cascade()`` over all the changes, or (b) ``backfill()``
     (the bootstrap / repair path, TK-312: SCC-aware). Returns ``[(name, session, widx)]``;
     each store has been audited (I9) before it is returned."""
     from zanzibar.schema import Entity, RelationalTriple
@@ -1375,7 +1375,7 @@ def _replay_stores(schema, accepted):
                                d.relation, d.object.type, d.object.name)
         proc = DeltaProcessor(widx, rs.compiled)
         if name == 'cascade':
-            proc.run_cascade(0)
+            proc.run_cascade()
         else:
             proc.backfill()
         session.commit()
@@ -1386,7 +1386,7 @@ def _replay_stores(schema, accepted):
 
 @given(ast=schema_asts(), data=st.data())
 def test_cascade_replay_from_zero(ast, data):
-    """Raw leaf writes with NO cascade, then one cascade over the whole outbox -- or one
+    """Raw leaf writes with NO cascade, then one cascade over all the changes -- or one
     ``backfill()`` (TK-312) -- equals the live store that cascaded after every op (§9
     replay)."""
     pool = _op_pool(ast)
@@ -1457,7 +1457,7 @@ def test_pderived_userset_self_ref_cascade_replay_drift():
                                 d.subject.type, d.subject.name,
                                 d.relation, d.object.type, d.object.name)
     bulk_proc = DeltaProcessor(bulk_widx, rs.compiled)
-    bulk_proc.run_cascade(0)
+    bulk_proc.run_cascade()
     bulk_session.commit()
     bulk_proc.audit_fixpoint()
 
@@ -1696,8 +1696,8 @@ def test_sabotage_readding_a_stratify_refusal_fails_the_scope_check(monkeypatch)
 @given(rs=recursive_schemas(), data=st.data())
 def test_recursive_cascade_replay_from_zero_and_backfill(rs, data):
     """Positive-recursive schemas: the live store (cascade after every op, data cycles and
-    self-parents included) equals both from-zero rebuilds, one ``run_cascade(0)`` over the
-    whole outbox and ``backfill()``, row for row, and each rebuild passes the I9 audit
+    self-parents included) equals both from-zero rebuilds, one ``run_cascade()`` over the
+    whole set of changes and ``backfill()``, row for row, and each rebuild passes the I9 audit
     (``audit_fixpoint`` re-solves an SCC from scratch, so a self-supporting cycle fails)."""
     ops = data.draw(st.lists(_rec_ops(rs), min_size=1, max_size=8, unique=True))
     session, widx, proc, write = build(rs.text)

@@ -88,17 +88,15 @@ class _GraphSide:
             self.proc = DeltaProcessor(self.widx, ruleset.compiled)
 
     def apply(self, raw: RawTuple, op: str) -> bool:
-        from zanzibar.graphindex.outbox import outbox_watermark
         sp = Ellipsis if raw[0] == '...' else raw[0]
         triple = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
         fn = self.widx.add_tuple if op == 'add' else self.widx.remove_tuple
         try:
-            wm = outbox_watermark(self.session, 'pg')
             for d in self.ruleset.apply(triple):
                 fn(_norm(d.subject_predicate), d.subject.type, d.subject.name,
                    d.relation, d.object.type, d.object.name)
             if self.proc is not None:
-                self.proc.run_cascade(wm)                # synchronous v1: same txn
+                self.proc.run_cascade()                # synchronous v1: same txn
             self.session.commit()
             return True
         except AdmissionRejected:

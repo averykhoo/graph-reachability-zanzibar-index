@@ -69,7 +69,6 @@ from zanzibar.graphindex.invariants import (InvariantViolation, PARANOIA_ENV_VAR
                                  PARANOIA_FIXPOINT, PARANOIA_FULL,
                                  install_paranoia, paranoia_at_least)
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import outbox_watermark
 from tests.cascade_world import World, bare, engine_for
 from tests.one_at_a_time import object_by_object
 from tests.oracle import Oracle, OracleTuple
@@ -189,10 +188,9 @@ class Arm:
         also runs the FULL checker, whose unrelated I6 catch on this fixture (TK74 §9.6,
         ~2.4% of skip arms) would otherwise be indistinguishable from a tier raise."""
         self._armed = True
-        wm = outbox_watermark(self.graph.session, 'g')
         self.graph._derived(*TARGET)
         try:
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
             return None
         except InvariantViolation as exc:
             return exc
@@ -310,9 +308,8 @@ def test_the_suppressed_reconcile_makes_the_store_oracle_wrong():
         proc.reconcile_subjects = (
             lambda ot, r, on, s: False if hit((ot, r, on)) else o_recs(ot, r, on, s))
         state['armed'] = True
-        wm = outbox_watermark(graph.session, 'g')
         graph._derived(*TARGET)
-        proc.run_cascade(wm)
+        proc.run_cascade()
         graph.session.commit()
         state['armed'] = False
         assert state['skipped'] == 1, 'the injection never fired -- nothing was tested'

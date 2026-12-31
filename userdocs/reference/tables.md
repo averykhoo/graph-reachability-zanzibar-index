@@ -25,7 +25,7 @@ Path("tables.db").unlink(missing_ok=True)   # start from an empty database each 
 engine = create_engine("sqlite:///tables.db")
 SQLModel.metadata.create_all(engine)  # creates them next to your own tables
 
-print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_delta_outbox_v2', 'zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
+print(sorted(n for n in SQLModel.metadata.tables if n.startswith("zanzibar_")))  # -> ['zanzibar_index_cursor_v2', 'zanzibar_index_entity_v2', 'zanzibar_index_generation_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_relation_tuple', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2', 'zanzibar_schema_record', 'zanzibar_store_v2', 'zanzibar_tuple_log']
 ```
 
 The four `zanzibar_bm_*` tables are registered by `import zanzibar.store.bitmap`, and only by that:
@@ -75,7 +75,6 @@ migrations.
 | `zanzibar_residue_star_v2` | the objects whose relation a wildcard grants, as sets | with the index |
 | `zanzibar_index_entity_v2` | an integer for each entity name, used by the bitmap lookups. A row stays when the last tuple that mentions the name goes; only a rebuild of the index drops rows. | per name |
 | `zanzibar_index_generation_v2` | one row per graph index store id: which numbering the integers belong to | per store |
-| `zanzibar_delta_outbox_v2` | a row for every change in reachability, for code of yours that follows the index and for the `"full"` / `"fixpoint"` runtime checks. A build of the whole index in one step adds one `SNAPSHOT` row instead. | every write, until pruned |
 | `zanzibar_bm_store` | bitmap store: one row per store, with the format of its bitmaps and how far in the tuple log they are | per store |
 | `zanzibar_bm_entity` | bitmap store: a number for each entity name. Only a rebuild drops rows. | per name |
 | `zanzibar_bm_subj` | bitmap store: for a subject and a relation, the set of objects, compressed | with the live tuples |
@@ -86,8 +85,7 @@ the source data. The `zanzibar_bm_*` tables are the bitmap store's and can be bu
 them ({py:func}`zanzibar.store.bitmap.build_bitmap_view`). Everything else is the graph index,
 which can be built again too ({py:func}`zanzibar.store.rebuild_index`).
 
-Nothing prunes `zanzibar_delta_outbox_v2` for you; prune it with
-{py:func}`zanzibar.graphindex.prune_outbox`. The tuple log is not compacted.
+The tuple log is not compacted.
 
 The row classes behind some of these tables are public, for reading:
 {py:class}`zanzibar.store.SchemaRecord`, {py:class}`zanzibar.store.TupleLog`,
@@ -120,7 +118,6 @@ DELETE FROM zanzibar_residue_v2        WHERE store_id = :id;
 DELETE FROM zanzibar_node_v2           WHERE store_id = :id;
 DELETE FROM zanzibar_index_entity_v2   WHERE store_id = :id;
 DELETE FROM zanzibar_index_generation_v2 WHERE store_id = :id;
-DELETE FROM zanzibar_delta_outbox_v2   WHERE store_id = :id;
 DELETE FROM zanzibar_index_cursor_v2   WHERE index_store_id = :id;
 DELETE FROM zanzibar_store_v2          WHERE id = :id;
 -- the next four only if you use the bitmap store
@@ -136,7 +133,8 @@ DELETE FROM zanzibar_schema_record  WHERE store_id = :id;
 
 A database that 0.1.x wrote also holds the store's index in tables without `_v2`. Delete its rows
 there too, in the same transaction, after the graph index's statements above and in this order
-(some of these tables reference others), skipping tables you do not have:
+(some of these tables reference others), skipping tables you do not have (`zanzibar_delta_outbox`, the change
+log of 0.1.x, is no longer used by anything and may be dropped whole):
 
 ```sql
 DELETE FROM zanzibar_edge          WHERE store_id = :id;

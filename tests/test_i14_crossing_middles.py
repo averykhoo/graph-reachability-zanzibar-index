@@ -57,9 +57,9 @@ from pathlib import Path
 import pytest
 
 from zanzibar.graphindex.invariants import InvariantViolation, check_invariants
-from zanzibar.graphindex.outbox import outbox_rows, outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
+from tests.changes import SEEN
 from tests.wildcard_helpers import make_wildcard_index, snapshot
 from zanzibar.schema import Entity, RelationalTriple, parse_openfga_schema
 
@@ -87,14 +87,13 @@ def _write(rs, session, widx, proc, raw, *, action: str = 'add') -> None:
     (the ``GraphBackend.apply`` convention -- a graph write on a boolean schema must
     cascade in the same transaction)."""
     sp, st, sn, rel, ot, on = raw
-    wm = outbox_watermark(session, widx.idx.store_id)
     triple = RelationalTriple(Entity(st, sn), rel, Entity(ot, on),
                               Ellipsis if sp == '...' else sp)
     op = widx.add_tuple if action == 'add' else widx.remove_tuple
     for d in rs.apply(triple):
         op('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
            d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-    proc.run_cascade(wm)
+    proc.run_cascade()
     session.commit()
 
 
@@ -168,19 +167,19 @@ def test_middles_retire_with_their_entity():
     session.close()
 
 
-def test_the_strip_arm_emits_from_inside_a_reconcile_time_gc():
+def test_the_strip_arm_emits_from_inside_a_reconcile_time_gc(changes):
     """TK75 item 1: `_sync_entity_middles`' strip arm is a SECOND late-emission site,
     and this is its first witness.
 
     `TK73` fixed the cascade's terminal quiescence check after
-    `_maybe_remove_bridges` was found emitting outbox rows from inside a reconcile-time
+    `_maybe_remove_bridges` was found making changes from inside a reconcile-time
     GC, i.e. after the round's frontier snapshot. Its doc named
     `_sync_entity_middles` as a second such site and had no witness; `TK75` then
     recorded (agent-measured) that the site fires on THIS module's
     `test_middles_retire_with_their_entity` and that only instrumentation was missing.
     Re-derived first-hand 2026-09-19b and pinned here: the removal's cascade takes the
     no-witness branch, calls `_strip_bridges` on the `('folder','viewer')` middle, and
-    that call emits **3** outbox rows while nested `cascade=1, reconcile=1, gc=1`.
+    that call makes **3** changes while nested `cascade=1, reconcile=1, gc=1`.
 
     (!) THE HONEST OTHER HALF, and it is why this test does not assert a leftover: on
     this fixture the late rows map back to NO derived key, so `leftover` stays empty,
@@ -235,11 +234,10 @@ def test_the_strip_arm_emits_from_inside_a_reconcile_time_gc():
     o_strip = widx._strip_bridges
 
     def strip(node_id, shape):
-        wm = outbox_watermark(session, widx.idx.store_id)
+        mark = SEEN.mark(session)
         out = o_strip(node_id, shape)
-        session.flush()
-        calls.append((shape, len(outbox_rows(session, widx.idx.store_id, wm)),
-                      dict(depth)))
+        SEEN.mark(session)
+        calls.append((shape, len(SEEN.of(widx.idx.store_id, mark)), dict(depth)))
         return out
 
     widx._strip_bridges = strip

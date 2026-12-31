@@ -120,15 +120,13 @@ def test_open_graph_index_self_describing(session):
 
     # the store row was created; the index is usable
     from zanzibar.graphindex.processor import DeltaProcessor
-    from zanzibar.graphindex.outbox import outbox_watermark
     from zanzibar.schema import Entity, RelationalTriple
     proc = DeltaProcessor(widx, ruleset.compiled)
-    wm = outbox_watermark(session, 's1')
     triple = RelationalTriple(Entity('user', '*'), 'public', Entity('doc', 'd1'), Ellipsis)
     for d in ruleset.apply(triple):
         widx.add_tuple('...' if d.subject_predicate is Ellipsis else d.subject_predicate,
                        d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
-    proc.run_cascade(wm)
+    proc.run_cascade()
     session.commit()
     assert widx.check('...', 'user', 'ghost', 'viewer', 'doc', 'd1') is True
 

@@ -122,7 +122,7 @@ def build_graph(schema: str, shapes, tuples, store_id: str = 'gb',
 
     paranoia defaults False: benchmarks measure index maintenance, not the
     invariant checker (per wildcard_helpers / CLAUDE.md -- paranoia runs the full
-    I1-I13 sweep plus a per-pair outbox BFS around every commit). Pass
+    I1-I13 sweep around every commit). Pass
     paranoia=True to quantify that checker's overhead. (Paranoia is a graph-index
     feature; the set engine has no equivalent.)
 

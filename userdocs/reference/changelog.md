@@ -15,15 +15,21 @@ your tuples.** The tables of 0.1.x are left as they are.
    store. Opening a store that is not built raises {py:exc}`zanzibar.IndexNotBuilt`. Where
    `index_store_id` differs from `source_store_id` in the old `zanzibar_index_cursor`, write
    `build_index(session, source_id, index_store_id=index_id)` instead, or you build an empty index
-   and everybody is denied. On PostgreSQL the role that builds needs `UPDATE` on the sequence of
-   `zanzibar_delta_outbox_v2`.
+   and everybody is denied.
 3. Start.
 
+**Breaking: the change log of the graph index is gone.** The library no longer writes a row for
+each permission that appears or disappears. `zanzibar.graphindex.outbox_watermark`,
+`prune_outbox`, `drain_deltas`, `outbox_rows` and `zanzibar.SnapshotRequired` are removed. To keep
+a copy of the index, read it with {py:func}`zanzibar.graphindex.stored_pairs`, or follow the tuple
+log. The old `zanzibar_delta_outbox` table is no longer used: nothing reads or writes it, and you
+may drop it.
+
 If you drive the graph index yourself:
-{py:meth}`zanzibar.graphindex.DeltaProcessor.run_cascade` no longer reads the delta outbox. Its
-argument is optional and ignored, and it brings up to date only what this transaction wrote
-through the same `Session`. Write and cascade through one `Session`, in one transaction, and take
-savepoints with `Session.begin_nested`; use `backfill` for anything else. The
+{py:meth}`zanzibar.graphindex.DeltaProcessor.run_cascade` takes no argument, and brings up to date
+only what this transaction wrote through the same `Session`. Write and cascade through one
+`Session`, in one transaction, and take savepoints with `Session.begin_nested`; use `backfill` for
+anything else. The
 [CHANGELOG](https://github.com/averykhoo/graph-reachability-zanzibar-index/blob/master/CHANGELOG.md)
 lists the cases.
 
@@ -105,8 +111,8 @@ After the rebuild on 0.1.4 that refusal is true: the tuple is gone.
   replaces an index or the outbox already has rows, and a first build writes none.
   This matters only if code of yours follows the outbox. Upgrade every process first, then
   take one new copy of the index. Reading from before a `SNAPSHOT` row raises
-  {py:exc}`zanzibar.SnapshotRequired`, and so does `run_cascade(0)` on such a store. See
-  [Follow the outbox yourself](../how-to/prune-outbox.md#follow-the-outbox-yourself).
+  `SnapshotRequired`, and so does `run_cascade(0)` on such a store. A later version removes the
+  change log.
 - `build_index` and `Store.adopt` make other writers wait instead of failing when one writes meanwhile.
 - A standalone set engine now refuses the wildcard combinations that a `Store` always refused,
   such as `[group:*#member]` where `group#member` uses `but not`, with

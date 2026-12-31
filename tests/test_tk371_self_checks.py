@@ -29,15 +29,14 @@ from tests.dbengine import shared_engine
 from tests.test_tk370_pair_writes import CHAINS, DSL, OWC, _key, _nodes, _small, _user
 from zanzibar.graphindex import pairaudit, pairsets, pairstore
 from zanzibar.graphindex.invariants import (InvariantViolation, check_invariants,
-                                            install_paranoia, snapshot_rows,
-                                            verify_outbox_deltas)
+                                            install_paranoia, snapshot_rows)
 from zanzibar.graphindex import residuesets
 from zanzibar.graphindex.models import (IndexStore, Node, ReachFamily, ReachIn, ReachOut,
                                         ReachWhere, Residue)
 from zanzibar.graphindex.overlay import Overlay
 from zanzibar.store import Store, build_index, rebuild_index
 
-pytestmark = pytest.mark.filterwarnings('ignore')
+pytestmark = [pytest.mark.filterwarnings('ignore'), pytest.mark.usefixtures('changes')]
 
 IN, OUT, FAMILY, WHERE = (m.__table__ for m in (ReachIn, ReachOut, ReachFamily, ReachWhere))
 
@@ -152,7 +151,6 @@ def _same_to_every_audit(session, store, seen: Counter):
     build of its log that ``Twins.same`` has just made."""
     info = store.widx.schema_info
     check_invariants(session, 'sets', info)
-    verify_outbox_deltas(session, 'sets', 0, verify_all=False)
     assert snapshot_rows(session, 'sets') == snapshot_rows(session, 'fresh')
     got, built = (extract_sql_state(session, n) for n in ('sets', 'fresh'))
     for part in ('edges', 'edge_counts', 'residues'):
@@ -540,15 +538,14 @@ def test_the_fixpoint_level_refuses_too(engine, fault):
 
 @pytest.mark.parametrize('fault', ['in without out, a path', 'every pair lost',
                                    'reach_where bit missing', 'node in no family'])
-def test_the_delta_verifier_and_the_extractor_refuse_too(engine, fault):
+def test_the_snapshot_and_the_extractor_refuse_too(engine, fault):
     """They read a set store through the audit: none of them reports a damaged store as a
     state."""
     plant, clause = FAULTS[fault]
     with Session(engine) as s:
         _world(s)
         plant(Planter(s))
-        for read in (lambda: verify_outbox_deltas(s, 'sets', 0, verify_all=True),
-                     lambda: extract_sql_state(s, 'sets'),
+        for read in (lambda: extract_sql_state(s, 'sets'),
                      lambda: snapshot_rows(s, 'sets')):
             with pytest.raises(InvariantViolation, match=clause):
                 read()
@@ -584,7 +581,7 @@ def test_a_residue_that_overlaps_a_derived_edge(engine):
             s.commit()
 
 
-def test_a_flip_the_outbox_does_not_report(engine, monkeypatch):
+def test_a_flip_that_is_not_reported_is_refused(engine, monkeypatch):
     """The guard hears which pairs a write call inserted or deleted.
 
     SABOTAGE, 2026-12-27, ``note_edge_flips`` not called by ``Overlay._insert_edges``:
@@ -595,9 +592,8 @@ def test_a_flip_the_outbox_does_not_report(engine, monkeypatch):
         def unsent(overlay):
             overlay.flips.clear()
 
-        assert hasattr(Overlay, '_send_flips')
-        monkeypatch.setattr(Overlay, '_send_flips', unsent)
-        with pytest.raises(InvariantViolation, match='closure flip not in the outbox'):
+        monkeypatch.setattr(Overlay, '_feed', unsent)
+        with pytest.raises(InvariantViolation, match='closure flip not reported to the cascade'):
             stores['sets'].add_tuple('user:new', 'member', 'group:a')
 
 
@@ -677,7 +673,7 @@ def test_a_savepoint_under_full_paranoia(engine):
 
         def write(name):
             widx.add_tuple('...', 'user', name, 'member', 'group', 'a')
-            proc.run_cascade(0)
+            proc.run_cascade()
 
         s.connection()
         point = s.begin_nested()

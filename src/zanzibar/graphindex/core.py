@@ -24,7 +24,7 @@ from zanzibar.schema import (AdmissionRejected, ClosureFanoutExceeded,
                                validate_write_identifiers,
                                validate_node_identifiers)
 from .invariants import InvariantViolation
-from .models import DeltaOutbox, IndexEntity, IndexStore, Node, Residue
+from .models import IndexEntity, IndexStore, Node, Residue
 from .overlay import Overlay, opened, refuse_open, write_call
 from zanzibar.schema.errors import ZanzibarError
 
@@ -49,7 +49,7 @@ def _set_reads() -> Any:
 # ``InvariantViolation`` deliberately does not.
 
 _FOLLOWS_SAVEPOINTS = 'zanzibar_follows_savepoints'     # ``session.info`` key: listener installed
-_ROW_CLASSES = (Node, Residue, IndexEntity, DeltaOutbox)
+_ROW_CLASSES = (Node, Residue, IndexEntity)
 
 
 # Provenance: docs/tk349-changed-subjects-plan-2026-12-24.md, note of 2026-12-25 on step 3a.
@@ -91,8 +91,7 @@ def persisted_id(row: _HasRowId) -> int:
     A table model's ``id`` is ``int | None`` only because SQLModel needs ``None``
     before the INSERT. Every ``Node`` the index hands around is either loaded from the
     database or flushed at its creation (``ReachabilityIndex.node`` flushes before
-    returning), and every ``DeltaOutbox`` row a reader sees was loaded by a SELECT, so
-    the id is always set where this is called."""
+    returning), so the id is always set where this is called."""
     # TK182 (mypy in the gate): replaces ~70 ``.id`` reads typed ``int | None``.
     return cast(int, row.id)
 
@@ -705,21 +704,6 @@ def analyze_table(session: Session, table: str) -> None:
 
 #: Rows per statement of a bulk load.
 BULK_ROWS = 20_000
-
-
-def next_id_past(session: Session, table: str, floor: int) -> int | None:
-    """Make this and every later row of ``table`` take an id above ``floor``. Returns the id to
-    write the next row with, or ``None`` where the sequence was moved and gives it itself. Never
-    lands an id at or below ``floor`` (TK-372)."""
-    conn = session.connection()
-    if is_sqlite(session):
-        # The rowid follows the highest row there is, so one row written high is enough.
-        last = conn.exec_driver_sql(f'select coalesce(max(id), 0) from {table}').scalar_one()
-        return max(floor, last) + 1
-    seq = f"pg_get_serial_sequence('{table}', 'id')"
-    conn.exec_driver_sql(f'select setval({seq}, {int(floor)}) where '
-                         f'coalesce(pg_sequence_last_value({seq}::regclass), 0) < {int(floor)}')
-    return None
 
 
 def reserve_node_ids(session: Session, count: int) -> list[tuple[int, int]]:
@@ -1581,8 +1565,7 @@ class ReachabilityIndex:
 
         Performs the same reverse-reachability cycle pre-check as add_edge, then
         the ref-counted +1 direct-edge update. The facade uses this so it never
-        re-resolves names it already resolved. Reachability flips are recorded in
-        the delta outbox; drain with zanzibar.graphindex.outbox helpers.
+        re-resolves names it already resolved.
         """
         # Provenance (moved out of the docstring, TK123 item 14): boolean spec §4.
         # Serialize the cycle check + ref-counted closure mutation against other writers
@@ -1617,7 +1600,7 @@ class ReachabilityIndex:
                                      count: int) -> None:
         """``add_edge_by_id`` (``count`` 1) or ``remove_edge_by_id`` (-1) from each of
         ``subject_ids`` to ONE object, changed as one block: the same refusals, the same final
-        rows and the same outbox rows as one edge at a time. Nothing is changed before the last
+        rows and the same changes heard as one edge at a time. Nothing is changed before the last
         refusal.
 
         The caller names each subject once and has asked ``Overlay.anyone_reaches`` about them.

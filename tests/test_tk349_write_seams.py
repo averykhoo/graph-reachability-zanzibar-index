@@ -55,7 +55,7 @@ def test_a_lookup_sees_the_rows_that_wait(tmp_path):
                 (w.stored.add if op == 'add' else w.stored.discard)(raw)
             with w.widx.idx._write_call() as m:
                 edges(w, ops)
-                assert m.changed and m.flips
+                assert m.changed
                 _same_lists(w)
             _same_lists(w)
         w.session.commit()
@@ -94,8 +94,7 @@ def _build(w, *, replaces):
         store_build._clear_pair_sets(w.session, w.store_id)
         for model in (Residue, Node):
             w.session.execute(delete(model).where(col(model.store_id) == w.store_id))
-    store_build._materialise(w.session, w.store_id, w.store_id, w.widx, w.rs, bulk=True,
-                             replaces=replaces)
+    store_build._materialise(w.session, w.store_id, w.store_id, w.widx, w.rs, bulk=True)
 
 
 def _source_is(s, store_id, raws):
@@ -154,7 +153,7 @@ def test_a_build_inside_a_call_and_writes_after_it(tmp_path, level):
 
 
 def test_a_cascade_after_a_build_in_the_same_call_leaves_it_right(tmp_path):
-    """The cascade hears from memory, not from the outbox a build writes its one marker row to.
+    """A build reports nothing to the cascade.
     After a build in the same call it re-derives the write before the build, which is a
     fixpoint, and derives the write after it, which only the cascade can."""
     with Session(engine_for(tmp_path)) as s:

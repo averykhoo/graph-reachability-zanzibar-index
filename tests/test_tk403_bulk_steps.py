@@ -3,7 +3,7 @@
 
 * ``Overlay.alike`` holds the piece in hand, so a batched read ahead asks about each key a
   bounded number of times; no answer depends on what it holds;
-* the object nodes a piece is about to fill are created in one call; the rows, the outbox and
+* the object nodes a piece is about to fill are created in one call; the rows, the reported changes and
   the answers are those of one ``idx.node`` a key, and nothing is left that was not before.
 
 Measurements and design: the TK-403 task. With ``ZANZIBAR_TEST_DSN`` set,
@@ -20,13 +20,15 @@ from sqlmodel import select
 from tests import cascade_world as cw
 from tests import test_tk349_blocks as tb
 from tests import test_tk349_overlay as ov
+from tests.changes import SEEN
 from tests.cascade_world import World, engine_for
 from tests.test_matrix import AdmissionRejected
 from zanzibar.graphindex import blocks, core, overlay
 from zanzibar.graphindex.models import Node, Residue
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import Entity, RelationalTriple
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 #: one derived relation, viewed directly: removing a person leaves each key to be asked whether
 #: a residue names it
@@ -196,7 +198,7 @@ def _run_history(engine, seed, mp, mode, tag):
         batches, people, keys = tb._history(r, group_excludes, sch, False, steps=6)
         seen = []
         for ops in batches:
-            last = outbox_watermark(w.session, w.store_id)
+            last = SEEN.mark()
             try:
                 ov.send(w, ops)
             except AdmissionRejected:
@@ -204,7 +206,7 @@ def _run_history(engine, seed, mp, mode, tag):
                 break
             grid = [('...', 'user', p, rel, t, o) for t, rel, o in keys[::3]
                     for p in (*people[:3], '*')]
-            seen.append((w.rows(), w.outbox(last), w.diffs(grid)))
+            seen.append((w.rows(), w.reported(last), w.diffs(grid)))
             assert seen[-1][2] == ([], []), (seed, mode)
         return seen
 
@@ -234,7 +236,7 @@ def test_histories_do_not_depend_on_alike_on_the_database_of_the_run(tmp_path, m
 
 def _written(w, user, docs):
     """``user`` g each of ``docs`` documents, with the cascade still to run."""
-    wm = outbox_watermark(w.session, w.store_id)
+    wm = SEEN.mark()
     for i in range(docs):
         for d in w.rs.apply(RelationalTriple(Entity('user', user), 'g', Entity('doc', f'd{i}'),
                                              Ellipsis)):
@@ -247,10 +249,10 @@ def _cascade_inserts(memory, docs):
     """Statements of one cascade that insert nodes and what comes with them, when it makes
     ``docs`` derived nodes."""
     w = memory(DIRECT)
-    wm = _written(w, 'u', docs)
+    _written(w, 'u', docs)
     wanted = ('INSERT INTO zanzibar_node_v2', 'INSERT INTO zanzibar_reach_family_v2',
               'INSERT INTO zanzibar_index_entity_v2')
-    n = _statements(w, lambda: w.proc.run_cascade(wm), lambda s: s.startswith(wanted))
+    n = _statements(w, lambda: w.proc.run_cascade(), lambda s: s.startswith(wanted))
     w.session.commit()
     w.stored = {cw.bare('u', 'g', f'doc:d{i}') for i in range(docs)}
     assert w.diffs([('...', 'user', p, 'view', 'doc', f'd{docs - 1}')
@@ -318,14 +320,14 @@ def _starry(engine, mp, together, tag):
             m.setattr(blocks, '_create_objects', lambda *a: None)
         seen = []
         for ops in _starry_batches():
-            last = outbox_watermark(w.session, w.store_id)
+            last = SEEN.mark()
             ov.send(w, ops)
             grid = [(*s, 'view', 'doc', d) for d in ('d0', 'd1', 'd4')
                     for s in (('...', 'user', 'a'), ('...', 'user', 'b'), ('...', 'user', 'u'),
                               ('...', 'user', '*'), ('member', 'group', 'g'))]
             assert w.diffs(grid) == ([], [])
             assert _unheld(w) == set()
-            seen.append((w.rows(), w.outbox(last)))
+            seen.append((w.rows(), w.reported(last)))
         return seen
 
 
@@ -339,7 +341,7 @@ def _unheld(w):
 
 
 def test_nodes_created_together_leave_what_one_at_a_time_leaves(monkeypatch):
-    """Rows and outbox after each batch, and no derived node without an edge or a residue.
+    """Rows and reported changes after each batch, and no derived node without an edge or a residue.
 
     Sabotage, 2026-12-30, SQLite: a second node created beside each one ->
     ``assert {('doc', 'd0x...'doc', 'd4x')} == set()``. (Creating them ``implicit`` stays
@@ -375,9 +377,9 @@ def test_a_call_cut_after_the_nodes_were_created_commits_none_of_them(memory, mo
             raise _Cut
         return real(self, people, key, add)
     monkeypatch.setattr(DeltaProcessor, '_write_derived_people', cut)
-    wm = _written(w, 'u', 4)
+    _written(w, 'u', 4)
     with pytest.raises(_Cut):
-        w.proc.run_cascade(wm)
+        w.proc.run_cascade()
     assert len(_unheld(w)) == 3, 'the nodes were not created ahead: this cut shows nothing'
     with pytest.raises(Exception, match=r'(?i)cascade|did not finish'):
         w.session.commit()

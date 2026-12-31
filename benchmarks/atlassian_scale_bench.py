@@ -653,9 +653,7 @@ class Writer:
                 (self.be.add_tuple if op == 'add' else self.be.remove_tuple)(*raw)
             self.sess.commit()
             return
-        from zanzibar.graphindex.outbox import outbox_watermark
         from zanzibar.schema import Entity, RelationalTriple
-        wm = outbox_watermark(self.sess, 'gidx')
         for op, raw in ops:
             sp = Ellipsis if raw[0] == '...' else raw[0]
             tr = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]), sp)
@@ -664,7 +662,7 @@ class Writer:
                 fn('...' if d.subject_predicate is Ellipsis else d.subject_predicate, d.subject.type,
                    d.subject.name, d.relation, d.object.type, d.object.name)
         if self.proc is not None:
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
         self.sess.commit()
 
 

@@ -162,7 +162,7 @@ _EXPECTED_ALL = {
         'RoaringSets'},
     'zanzibar.graphindex': {
         'ReachabilityIndex', 'WildcardIndex', 'LookupResult', 'Node', 'IndexStore',
-        'outbox_watermark', 'prune_outbox', 'stored_pairs', 'StoredPair',
+        'stored_pairs', 'StoredPair',
         'DeltaProcessor'},   # DeltaProcessor: TK153 F8, 2026-10-17
     'zanzibar.store': {
         'Store', 'ExpandResult', 'TupleSource', 'build_index', 'rebuild_index', 'save_schema',
@@ -198,7 +198,7 @@ _DROPPED = {
                         'w4_fragment_report', 'PClosureLeaf'},
     'zanzibar.setengine': {'SetEngineBackend', 'Interner', 'NodeSets', 'DEFAULT_SETOPS',
                            'ALL_SETOPS'},
-    'zanzibar.graphindex': {'PermissionDelta'},
+    'zanzibar.graphindex': set(),
     'zanzibar.store': {'advance_index', 'ensure_cursor', 'assert_read_isolation', 'log_gap',
                        'log_rows', 'log_watermark', 'open_graph_index',
                        'load_schema', 'ensure_schema', 'IndexCursor'},
@@ -251,7 +251,6 @@ _BUILTIN_BASE = {
     'UndeclaredTypeOrRelation': ValueError,   # TK185 step 4 (a read refusal, DEC-16)
     'GraphIndexOwnsWrites': RuntimeError,   # TK-332
     'StaleCursor': ValueError,              # TK-332
-    'SnapshotRequired': RuntimeError,       # an outbox read across a build of the index
 }
 _OUTSIDE_THE_ROOT = {'InvariantViolation', 'UndeclaredRead', 'UnprovenExtensionWarning'}
 

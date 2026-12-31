@@ -4,17 +4,17 @@
 quickstart). Item 22 added interim sections (async mode, outbox pruning, an exception
 table) with plain fences. TK151 phase 6 (2026-10-23) deleted them, as the user decided on
 2026-10-14: the page is now the pitch, status, install, the executed quickstart, the
-documentation links and the license, and points to the docs site for async mode, outbox
-pruning and exceptions. This module pins:
+documentation links and the license, and points to the docs site for async mode and
+exceptions. This module pins:
 
 * every `from zanzibar... import ...` line on the page imports;
 * every `store.<attr>` / `worker.<attr>` the page names exists on `Store`;
-* the deleted sections stay deleted and the page links the three docs pages that replace
+* the deleted sections stay deleted and the page links the docs pages that replace
   them;
 * the exception hierarchy on the docs site (`userdocs/reference/exceptions.md`, which
   replaced the page's table): every node is a real class with the parent and builtin base
   the tree shows, and every exception class `zanzibar` exports is in the tree;
-* the async-mode, per-instance-sync, wildcard and outbox behaviour, run against a real store;
+* the async-mode, per-instance-sync and wildcard behaviour, run against a real store;
 * a refused remove names the tuple (A22).
 
 Sabotage evidence (2026-10-15, each applied alone to a temp copy of the page or by an
@@ -38,7 +38,6 @@ from sqlmodel import Session, SQLModel, create_engine
 
 import zanzibar
 from zanzibar import (AdmissionRejected, LookupNotFresh, Store, ZanzibarError)
-from zanzibar.graphindex import outbox_watermark, prune_outbox
 
 ROOT = Path(__file__).resolve().parents[1]
 README = ROOT / "PYPI_README.md"
@@ -119,14 +118,13 @@ def test_the_folded_sections_stay_on_the_docs_site():
     Sabotage (2026-10-23, each alone on a temp copy of the page via the same probe):
 
         re-add a `## Exceptions` section  -> red: the interim section '## Exceptions' is back
-        rename the prune-outbox link      -> red: missing how-to/prune-outbox.html
+        rename the async-tokens link      -> red: missing how-to/async-tokens.html
     """
     page = _page()
     for heading in ("## Async mode in brief", "## Exceptions", "## Memory and storage"):
         assert f"\n{heading}\n" not in page, f"the interim section {heading!r} is back"
     assert "The rest of this page is a summary" not in page
-    for target in ("how-to/async-tokens.html", "how-to/prune-outbox.html",
-                   "reference/exceptions.html"):
+    for target in ("how-to/async-tokens.html", "reference/exceptions.html"):
         assert f"({SITE}{target})" in page, f"missing {target}"
 
 
@@ -257,7 +255,7 @@ def test_sync_is_per_instance_and_a_reopen_does_not_apply_the_backlog(engine):
         assert reader.check("user:carol", "viewer", "doc:d1") is True
 
 
-def test_wildcard_section_and_outbox_pruning(engine):
+def test_wildcard_section(engine):
     with Session(engine) as s:
         st = Store(s, "a", schema=SCHEMA)
         st.add_tuple("user:*", "viewer", "doc:d2")
@@ -269,10 +267,6 @@ def test_wildcard_section_and_outbox_pruning(engine):
         assert ("user", "mallory", "...") in st.excluded_keys(res)
         with pytest.raises(AdmissionRejected):
             st.add_tuple("user:*", "banned", "doc:d2")       # [user] has no user:*
-        # Memory and storage: the outbox prune as the page writes it.
-        assert prune_outbox(s, "a", outbox_watermark(s, "a")) >= 1
-        s.commit()
-        assert st.check("user:mallory", "viewer", "doc:d2") is False
         st.add_tuple("user:dave", "banned", "doc:d2")
         assert st.check("user:dave", "viewer", "doc:d2") is False
 

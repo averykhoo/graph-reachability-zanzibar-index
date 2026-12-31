@@ -39,7 +39,6 @@ from sqlmodel import Session, SQLModel, create_engine
 
 import zanzibar
 from zanzibar import Store
-from zanzibar.graphindex import prune_outbox
 from zanzibar.schema.tuplestr import _LOOKUP_LONG, _LOOKUP_SHORT, _REVERSE_LONG, _REVERSE_SHORT, _TUPLE_LONG, _TUPLE_SHORT
 from zanzibar.setengine import SetEngine
 from zanzibar.store import TupleSource, build_index, open_set_engine, rebuild_index, save_schema
@@ -269,9 +268,6 @@ _add('open_set_engine', 'session', 'session', lambda s, b: (lambda: open_set_eng
 _add('open_set_engine', 'store_id', 'str', lambda s, b: (lambda: open_set_engine(s, b)))
 _add('open_set_engine', 'ops', 'ops', lambda s, b: (lambda: open_set_engine(s, 's', ops=b)))
 _add('open_set_engine', 'ruleset', 'ruleset', lambda s, b: (lambda: open_set_engine(s, 's', ruleset=b)))
-_add('prune_outbox', 'session', 'session', lambda s, b: (lambda: prune_outbox(b, 's', 0)))
-_add('prune_outbox', 'store_id', 'str', lambda s, b: (lambda: prune_outbox(s, b, 0)))
-_add('prune_outbox', 'before_watermark', 'int', lambda s, b: (lambda: prune_outbox(s, 's', b)))
 
 # On a READ, None as the subject predicate is documented to mean the bare subject
 # (userdocs/reference/tuple-strings.md, "Writes are strict, reads are lenient").
@@ -290,7 +286,7 @@ EXEMPT = {
 
 TARGETS = {'Store': Store, 'TupleSource': TupleSource, 'SetEngine': SetEngine}
 FUNCTIONS = (zanzibar.parse_openfga_schema, build_index, rebuild_index, save_schema,
-             open_set_engine, prune_outbox)
+             open_set_engine)
 # *args methods: their parameters are the names of their call forms.
 FORMS = {
     'add_tuple': _TUPLE_SHORT + _TUPLE_LONG, 'remove_tuple': _TUPLE_SHORT + _TUPLE_LONG,

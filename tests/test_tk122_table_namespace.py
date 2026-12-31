@@ -52,6 +52,9 @@ reverse index of a set store adds `zanzibar_residue_by_subject_v2` and `zanzibar
 22 -> 20, and eighteen -> sixteen for a `Store` user, on 2026-12-29 (TK-372, deliberate): the
 row tables `zanzibar_edge_v2` and `zanzibar_residue_ref_v2` are deleted. The named keys of S7 went
 with the edge table; no foreign key of the library is named now.
+
+20 -> 19, and sixteen -> fifteen for a `Store` user, on 2026-12-30 (TK-404, deliberate): the
+change log `zanzibar_delta_outbox_v2` is removed.
 """
 import inspect
 import os
@@ -82,11 +85,11 @@ def _library_tables():
     return out
 
 
-def test_the_library_declares_exactly_twenty_tables():
+def test_the_library_declares_exactly_nineteen_tables():
     """A count pin, so a new model cannot slip past the namespace checks below by
     living in a module this file does not walk."""
     names = sorted(t.name for t in _library_tables())
-    assert len(names) == 20, names
+    assert len(names) == 19, names
     registered = {n for n in SQLModel.metadata.tables if n.startswith(PREFIX)}
     assert registered == set(names)
 
@@ -111,7 +114,7 @@ def _run(code: str) -> subprocess.CompletedProcess:
                           timeout=120)
 
 
-def test_a_store_user_still_gets_exactly_sixteen_tables():
+def test_a_store_user_still_gets_exactly_fifteen_tables():
     """The bitmap engine is opt-in: only `zanzibar.store.bitmap` imports it, and nothing imports
     that, so `create_all` in an application that never does makes no `zanzibar_bm_*` table."""
     r = _run("""
@@ -121,7 +124,7 @@ def test_a_store_user_still_gets_exactly_sixteen_tables():
         print(len(names), names)
         """)
     assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith("16 ") and "zanzibar_bm_" not in r.stdout, r.stdout
+    assert r.stdout.startswith("15 ") and "zanzibar_bm_" not in r.stdout, r.stdout
 
 
 @pytest.mark.parametrize("table", ["zanzibar_node_v2", "zanzibar_store_v2", "zanzibar_tuple_log"])

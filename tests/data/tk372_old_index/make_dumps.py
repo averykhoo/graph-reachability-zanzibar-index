@@ -17,8 +17,6 @@ from pathlib import Path
 
 from sqlalchemy import create_engine, make_url
 from sqlmodel import Session, SQLModel
-
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, TupleSource, save_schema
 from zanzibar.store.schema_io import open_graph_index
@@ -61,9 +59,8 @@ def fill(url: str) -> None:
     with Session(engine) as s:                     # an index written directly: no cursor
         save_schema(s, 'raw', SCHEMA)
         widx, ruleset = open_graph_index(s, 'raw')
-        mark = outbox_watermark(s, 'raw')
         widx.add_tuple('...', 'user', 'dan', 'member', 'group', 'raw')
-        DeltaProcessor(widx, ruleset.compiled).run_cascade(mark)
+        DeltaProcessor(widx, ruleset.compiled).run_cascade()
         s.commit()
     engine.dispose()
 

@@ -778,11 +778,6 @@ def test_graph_remove_bulk_build_survivors(name):
         survivor SET; a bulk build over a store whose own log interleaves
         removes is still pinned only by
         `tests/test_connectedstore_build.py::test_built_index_equals_live_maintained`.
-      * **The outbox**, which neither `_graph_state` nor the grid reads: the
-        bulk path writes one `ADDED` row per final closure pair by design
-        while the driven path holds a per-write delta history, so they are not
-        comparable here. `tests/test_bulk_build.py` compares them against
-        `bulk=False`.
       * **`sem` / the Lean model.** Out of scope for the whole graph section of
         this module — the Lean operational chain is add-only (see the section
         note above `test_graph_remove_sequences`). The reference here is the

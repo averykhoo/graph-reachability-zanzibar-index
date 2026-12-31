@@ -1,5 +1,5 @@
 """The cascade hears what changed a chunk at a time, as plain rows (TK-383,
-``graphindex/overlay.py::Overlay.hear``): the rows and the outbox are the same whatever the chunk,
+``graphindex/overlay.py::Overlay.hear``): the rows and the reported changes are the same whatever the chunk,
 no chunk is longer than asked, and every flip of the write is mapped.
 """
 from __future__ import annotations
@@ -13,13 +13,15 @@ from sqlmodel import Session
 
 from tests import cascade_world as cw
 from tests import test_tk349_ordered_solve as worlds
+from tests.changes import SEEN
 from tests.cascade_world import World
 from tests.dbengine import rdbms_dsn, rdbms_required
 from tests.oracle import Oracle, OracleTuple
 from zanzibar.graphindex import overlay, unheard
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.store import Store, build_index, save_schema
+
+pytestmark = pytest.mark.usefixtures('changes')
 
 WHOLE = 10 ** 9                      # a chunk longer than any write here
 SCHEMAS = {'view': worlds.VIEW, 'gated': worlds.GATED, 'mixed': worlds.MIXED,
@@ -37,12 +39,12 @@ class _Stored:
         self.session.commit()
         build_index(self.session, name)
         self.store = Store(self.session, name, sync=sync)
-        self.built = outbox_watermark(self.session, name)   # the build lists no pair
+        self.built = SEEN.mark()   # the build lists no pair
         self.session.rollback()
 
     def apply(self, op, raw):
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', self.chunk)
+            mp.setattr(overlay, 'CHANGES_AT_A_TIME', self.chunk)
             try:
                 getattr(self.store, f'{op}_tuple')(*raw)
                 if not self.sync:
@@ -54,7 +56,7 @@ class _Stored:
 
     def state(self):
         me = SimpleNamespace(session=self.session, store_id=self.store_id)
-        got = World.rows(me), World.outbox(me, self.built)
+        got = World.rows(me), World.reported(me, self.built)
         self.session.rollback()
         return got
 
@@ -81,7 +83,7 @@ def _history(schema, seed, steps, start=worlds.start):
 
 def _compare(engine, schema, seed, *, steps):
     """Three stores, one history: chunks of 3 and of everything on the sync road, chunks of 3
-    on the async road. Same outcomes, rows and outbox; the answers of the oracle."""
+    on the async road. Same outcomes, rows and reported changes; the answers of the oracle."""
     stores = [_Stored(engine, schema, f'{name}{seed}', sync=sync, chunk=chunk)
               for name, sync, chunk in (('whole', True, WHOLE), ('three', True, 3),
                                         ('later', False, 3))]
@@ -145,8 +147,8 @@ def _join(monkeypatch, *, chunk):
     """One person joins a group that 40 pages are granted to, through ``Store`` (so that the
     cascade runs inside the apply step) and through ``World`` (a call for each edge, then the
     cascade).
-    ``(chunk lengths, the classes of what was mapped, mapped subjects, outbox rows)`` of each."""
-    monkeypatch.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', chunk)
+    ``(chunk lengths, the classes of what was mapped, mapped subjects, reported changes)`` of each."""
+    monkeypatch.setattr(overlay, 'CHANGES_AT_A_TIME', chunk)
     out = []
     real = DeltaProcessor._map_deltas_to_keys
     engine = cw._memory_engine(None)
@@ -170,12 +172,12 @@ def _join(monkeypatch, *, chunk):
                 return real(self, rows)
 
             me = SimpleNamespace(session=session, store_id=store_id)
-            start = outbox_watermark(session, store_id)
+            start = SEEN.mark()
             session.rollback()
             with monkeypatch.context() as mp:
                 mp.setattr(DeltaProcessor, '_map_deltas_to_keys', spy)
                 write()
-            new = World.outbox(me, start)
+            new = World.reported(me, start)
             session.rollback()
             out.append((lengths, kinds, subjects, new))
         stored.session.close()
@@ -191,14 +193,13 @@ def test_no_chunk_is_longer_than_asked_and_every_flip_is_mapped(monkeypatch):
                                                         (seed 1, write 28)
         the last short chunk is not yielded              ..._changes_nothing: rows differ at
                                                         (1, 23, 'remove' of a parent)
-        no upper bound on the outbox range               ..._fixed_by_the_call: 'b' heard twice
+        no upper bound on the range taken                ..._fixed_by_the_call: 'b' heard twice
         the lower bound is ``>=``                        here: 14 flips mapped twice
         names overwrite "everyone" in the merge          ..._are_merged: p0 is {b}, not None; no
                                                         history of this module showed it
-        ORM objects read back                            here: DeltaOutbox among the types
+        ORM objects read back                            here: ORM row objects among the types
 
-    The last five are of the read back from the outbox, which the unheard set replaced
-    (2026-12-30).
+    The last five are of an earlier read of the changes, which the unheard set replaced.
     """
     for lengths, kinds, subjects, new in _join(monkeypatch, chunk=7):
         assert sum(new.values()) > 100                       # the write is longer than a chunk
@@ -211,7 +212,7 @@ def test_no_chunk_is_longer_than_asked_and_every_flip_is_mapped(monkeypatch):
 def test_what_is_heard_is_fixed_by_the_call_and_not_by_the_loop(monkeypatch):
     """Changes sent between ``hear`` and the loop over it, or during the loop, are the next
     ``hear``'s."""
-    monkeypatch.setattr(overlay, 'OUTBOX_ROWS_AT_A_TIME', 2)
+    monkeypatch.setattr(overlay, 'CHANGES_AT_A_TIME', 2)
     with closing(World(cw._memory_engine(None), JOIN, store_id='h', paranoia='off')) as w:
         add = w.widx.add_tuple
         with w.widx.idx._write_call() as m:

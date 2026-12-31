@@ -32,7 +32,6 @@ from sqlmodel import select
 
 from zanzibar.graphindex.core import ReachabilityIndex
 from zanzibar.graphindex.models import Node
-from zanzibar.graphindex.outbox import outbox_watermark
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.graphindex.wildcard import WildcardIndex
 from tests.oracle import Oracle, parse_schema_ast, t as otuple
@@ -111,7 +110,6 @@ class _G:
                      if self.rs.compiled is not None and self.rs.compiled.plans else None)
 
     def write(self, raw, add=True):
-        wm = outbox_watermark(self.session, 'v')
         tr = RelationalTriple(Entity(raw[1], raw[2]), raw[3], Entity(raw[4], raw[5]),
                               _sp(raw[0]))
         for d in list(self.rs.apply(tr)):
@@ -119,7 +117,7 @@ class _G:
                     d.subject.type, d.subject.name, d.relation, d.object.type, d.object.name)
             (self.widx.add_tuple if add else self.widx.remove_tuple)(*args)
         if self.proc is not None:
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
         self.session.commit()
 
     def remove_node(self, node):
@@ -127,11 +125,10 @@ class _G:
         requires before the commit -- ASSERTING it changed nothing (rows identical before
         and after). A change would be a pre-existing ``remove_node`` staleness bug on a
         boolean schema, so it is pinned here, not absorbed."""
-        wm = outbox_watermark(self.session, 'v')
         self.widx.remove_node(_sp(node[0]), node[1], node[2])
         if self.proc is not None:
             before = snapshot(self.widx)
-            self.proc.run_cascade(wm)
+            self.proc.run_cascade()
             assert snapshot(self.widx) == before,                 'the cascade after an admitted remove_node changed state'
 
     def nodes(self):

@@ -21,12 +21,12 @@ Sabotage (2026-12-27, SQLite; each in ``wildcard.py`` unless said):
   'al' has no id``;
 * a person's ``lookup`` back to ``_lookup``: ``14 wrong`` (``lookup user:al``, short answers);
 * ``_forward_ordinals`` takes any generation: ``DID NOT RAISE StaleLookupIds``;
-* ``_position`` without the newest outbox id (now ``change_seq``) and cursor: ``2 wrong``,
+* ``_position`` without ``change_seq`` and cursor: ``2 wrong``,
   ``'lookup_reverse can_view doc:2'``, ``'neither state'``;
 * a seed ``w_any`` counts unwitnessed: not seen here; ``test_tk138_userset_self_relation.py::
   test_seed_shape_wildcard_unwitnessed_entity_is_denied``, ``graph=True oracle=False``;
-* ``_position`` without ``_also_moves``: ``assert (26, ...) != (26, ...)`` in the write with no
-  outbox row (green since ``change_seq``, which that write moves too, TK-404);
+* ``_position`` without ``_also_moves``: ``assert (26, ...) != (26, ...)`` in the write that changes
+  no access (green since ``change_seq``, which that write moves too);
 * without the name list in ``_node_ids_where`` / ``pairreads._ids_where``: the plan has
   ``(store_id=? AND predicate=? AND type=?)``;
 * the check of a moved userset not compared: ``allowed at no moment, struck before statement
@@ -45,6 +45,7 @@ import pytest
 from sqlalchemy import create_engine, event
 from sqlmodel import Session
 
+from tests.changes import recorded_changes
 from tests.dbengine import another_engine, shared_engine
 from tests.oracle import Oracle, OracleTuple
 from tests.test_tk369_pair_reads import _build
@@ -515,19 +516,18 @@ def test_a_check_of_several_statements_spans_a_commit(tmp_path):
         shared.dispose()
 
 
-def test_a_write_with_no_outbox_row_moves_a_stores_position(w):
-    """A second way to a pair that already has one changes who reaches what nowhere, and writes
-    no outbox row; the store's change counter and the cursor move, so that no argument about
-    which writes leave a row is needed."""
-    def outbox_and_position():
+def test_a_write_that_changes_no_access_moves_a_stores_position(w):
+    """A second way to a pair that already has one changes who reaches what nowhere; the
+    store's change counter and the cursor move, so that no argument about which writes change
+    access is needed."""
+    def position():
         w.session.rollback()
-        return (w.session.connection().exec_driver_sql(
-            'select max(id) from zanzibar_delta_outbox_v2').scalar(), w.store.widx._position())
-    before = outbox_and_position()
-    w.change([t('user:cy', 'viewer', 'doc:3')], [], rebuild=False)     # cy has it through g
-    after = outbox_and_position()
-    assert after[0] == before[0], 'the write left an outbox row: find another for this test'
-    assert after[1] != before[1]
+        return w.store.widx._position()
+    before = position()
+    with recorded_changes() as seen:
+        w.change([t('user:cy', 'viewer', 'doc:3')], [], rebuild=False)   # cy has it through g
+        assert not seen, 'the write changed access: find another for this test'
+    assert position() != before
 
 
 def test_the_subjects_nodes_are_found_by_name(w):

@@ -54,7 +54,7 @@ src/zanzibar/
   schema/              shared schema layer (DSL + OpenFGA JSON parsers, compile,
                        validation)
   graphindex/          the graph index (closure core, wildcard façade,
-                       boolean delta processor, invariants, outbox)
+                       boolean delta processor, invariants)
   setengine/           the set engine (bitmap evaluation, MemberSet, interner)
   bitmapengine/        the bitmap engine: roaring bitmaps kept in the database (used through
                        store/bitmap.py::BitmapStore)
@@ -397,10 +397,10 @@ together so the backends never disagree (`docs/spec-deviations.md` § 2026-10-13
   subtree — the same row count as granting each instance explicitly. The wildcard automates
   the fan-out; nothing eliminates it while reads are O(1).
 
-**Symbolic deltas.** Outbox rows that mention a wildcard node are *symbolic* ("everyone
+**Symbolic deltas.** Changes that mention a wildcard node are *symbolic* ("everyone
 of shape S gained/lost X"). They are never fanned out over the shape's population; the
 delta processor consumes them as full-object invalidations (the boolean spec's §5.4
-rule), and external consumers receive them untouched.
+rule).
 
 **Self-referential wildcard tuples are rejected by cycle detection, and that is correct:**
 `group:*#member member group:g` would make g's members include members-of-any-group
@@ -575,7 +575,6 @@ over the candidate universe into reference lookups.
 | write | O(closure delta) — materialises transitive edges + bridges; derived relations add the reconcile cascade (see below) | O(1) — append a raw tuple, update three in-memory maps |
 | `check` | O(1): one edge-probe SQL statement (≤4 keys); derived relations: edge probe + residue (≤2 point reads) | O(schema depth × topology), memoized per query |
 | booleans (`and` / `but not`) | ✓ derived predicates (stratified IVM) | ✓ |
-| deltas (`PermissionDelta`) | ✓ (transactional outbox, `src/zanzibar/graphindex/outbox.py`) — including derived relations | ✗ (returns `[]`) |
 | storage | derived closure edges (+ derived edges & one residue row per (object, boolean relation)) | raw tuples only (ground truth) |
 
 ### Set representation (`SetOps`)
@@ -672,14 +671,11 @@ documented hook).
 
 Cross-query caching / version-counter invalidation; persistence for the set engine (its state
 is in memory, rebuilt from `RelationTuple` on open; the bitmap engine is the one that stores its
-bitmaps); deltas from the set engine; wiring the graph backend through `RelationTuple`
+bitmaps); a feed of permission changes for external consumers; wiring the graph backend through `RelationTuple`
 (harness-level fan-out only — `WildcardIndex` is finished code); an asynchronous delta processor, i.e. a boolean cascade
 run outside the write transaction (the replay property keeps the seam viable;
 SAVEPOINT-per-delta noted in the spec; index catch-up itself IS async-capable, via
-`Store(sync=False)` + a caller-scheduled `catch_up()`); exposing derived-relation deltas
-to external consumers; automatic outbox pruning (a MANUAL `zanzibar.graphindex.outbox.prune_outbox`
-now exists — retention is the operator's call, and it deliberately keeps the head row so
-SQLite cannot recycle ids out from under a held cursor); residue GC beyond empty-row deletion;
+`Store(sync=False)` + a caller-scheduled `catch_up()`); residue GC beyond empty-row deletion;
 lenient ∀⇒∃; 64-bit id space; any query-time node interning.
 
 # TODO
@@ -708,9 +704,9 @@ lenient ∀⇒∃; 64-bit id space; any query-time node interning.
   deterministic cache, recompiled on open (persisting them would be a drift surface)
 * ~~support namespacing within the database~~ every table is `store_id`-scoped from
   the start (`Store`); see `TestMultiStoreIsolation`
-* ~~output the new edges and newly removed edges for external indexing~~
-  `DeltaOutbox` + `src/zanzibar/graphindex/outbox.py`'s `drain_deltas` (transactional, replayable)
-* ~~async outbox worker~~ `Store(sync=False)` + `catch_up()` — the worker
+* output the new edges and newly removed edges for external indexing: built, then removed
+  (`docs/architecture/index-history.md`); the tuple log is what an outside consumer follows
+* ~~async index worker~~ `Store(sync=False)` + `catch_up()` — the worker
   body exists and is tested (lag, crash-retry exactly-once, convergence); a daemon
   would just call it on a timer
 * symmetric subject-keyed residues, to lift the two remaining scope rejections

@@ -22,8 +22,7 @@ from tests.dbengine import shared_engine
 from tests.test_tk118_residue_i14 import _WITNESS, _make, _write
 from tests.wildcard_helpers import make_wildcard_index
 from zanzibar.graphindex import IndexStore, InvariantViolation, ReachabilityIndex, pairstore
-from zanzibar.graphindex.invariants import check_i14_delta, check_invariants, verify_outbox_deltas
-from zanzibar.graphindex.outbox import outbox_watermark
+from zanzibar.graphindex.invariants import check_i14_delta, check_invariants
 from zanzibar.graphindex.pairfacts import KEYS_PER_BATCH
 from zanzibar.graphindex.processor import DeltaProcessor
 from zanzibar.schema import parse_openfga_schema
@@ -181,7 +180,6 @@ def _boolean_store():
 
 def _audit(rs, session) -> None:
     check_invariants(session, 'test', rs.schema_info)
-    verify_outbox_deltas(session, 'test', outbox_watermark(session, 'test'), verify_all=True)
 
 
 def _without_first(pairs, wanted):
@@ -194,9 +192,6 @@ _BROKEN = {
     'returns none': (lambda pairs: [], 'I13'),
     'drops a direct pair': (lambda pairs: _without_first(pairs, lambda p: p.direct_edge_count),
                             'I13'),
-    'drops a closure pair': (
-        lambda pairs: _without_first(pairs, lambda p: not p.direct_edge_count),
-        'closure row disagrees'),
     'loses the direct counts': (
         lambda pairs: [p._replace(direct_edge_count=min(p.direct_edge_count, 1)) for p in pairs],
         'I13'),
@@ -209,9 +204,10 @@ _BROKEN = {
 def test_the_audits_refuse_a_broken_read(how, monkeypatch):
     """A healthy store passes, and fails once the reader loses something. The audits only ask
     that a path count be positive and not below the direct count: its exact value is pinned by
-    the closure test above, not by them.
+    the closure test above, not by them. Nor do they ask this reader for every closure pair
+    (``pairaudit`` judges that on the stored sets themselves).
 
-    SABOTAGE, 2026-12-29: ``_load`` and ``verify_outbox_deltas`` reading
+    SABOTAGE, 2026-12-29: ``_load`` and the delta verifier of the day reading
     ``pairaudit.audited_pairs`` themselves, so the broken reader is not asked:
     ``5 failed, 13 passed``."""
     mutate, clause = _BROKEN[how]
