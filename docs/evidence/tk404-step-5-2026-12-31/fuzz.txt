@@ -1,0 +1,7 @@
+== seeds 0-39
+seed 29 ops 1662 checks 19944 {'blocks': 9240, 'flushes': 1672, 'flips': 2166, 'in_rows': 1970, 'out_rows': 1889, 'distinct_sets': 1638, 'keys': 1243, 'AdmissionRejected': 27}
+seed 39 ops 2202 checks 26424 {'blocks': 12204, 'flushes': 2169, 'flips': 2824, 'in_rows': 2601, 'out_rows': 2436, 'distinct_sets': 2109, 'keys': 1587, 'AdmissionRejected': 39}
+== seeds 40-79, small row layout
+seed 79 ops 2181 checks 26172 {'blocks': 12072, 'keys': 1875, 'flushes': 2414, 'flips': 3310, 'in_rows': 3435, 'out_rows': 3145, 'distinct_sets': 2376, 'AdmissionRejected': 36}
+== sabotage: one object's change not told to the cascade
+AssertionError: (0, 2, 'add', ('...', 'user', 'u1', 'dev', 'project', 'p0'), 'ok', 'InvariantViolation')

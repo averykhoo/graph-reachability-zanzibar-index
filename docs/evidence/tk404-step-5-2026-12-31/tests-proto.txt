@@ -1,0 +1,47 @@
+BULK {'blocks': 144860, 'flushes': 14251, 'flips': 94964, 'in_rows': 63111, 'out_rows': 24579, 'distinct_sets': 14060, 'keys': 20899, 'fallback_people': 105}
+FAILED tests/test_tk349_cut_after_send.py::test_a_write_cut_off_between_two_steps_of_an_edge_is_not_committed[g joins h-all waits]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial not waited for-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial cleared by a failure-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[steps not marked-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial seen by neither the handler nor waiting-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g joins h-False]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g joins h-True]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g leaves h-False]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g leaves h-True]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people join a folder two documents are shared with]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[a second road to a document people already reach]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people leave and their nodes go]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people leave and their nodes stay]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[one of two roads to a document closes]
+FAILED tests/test_tk349_edge_batches.py::test_the_fan_out_cap_bounds_one_edge_not_the_sum
+FAILED tests/test_tk349_edge_batches.py::test_a_replay_over_the_cap_is_written_with_a_warning
+FAILED tests/test_tk349_edge_batches.py::test_the_path_count_limit_is_asked_before_the_first_write
+FAILED tests/test_tk349_edge_batches.py::test_the_statements_do_not_grow_with_the_people
+FAILED tests/test_tk349_edge_batches.py::test_no_statement_takes_more_ids_than_the_limit
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[flips sent during the cascade not heard]
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[recorded subjects asked of the database]
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[waiting rows left out of what a node reaches]
+FAILED tests/test_tk349_overlay.py::test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows
+FAILED tests/test_tk349_overlay.py::test_a_commit_inside_an_open_call_is_refused
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[public-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[public-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[one call-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[one call-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[sent in parts-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[sent in parts-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_an_overlay_left_behind_is_not_used_by_a_later_transaction
+FAILED tests/test_tk349_overlay.py::test_a_group_leaves_more_documents_than_memory_holds[True]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[one person, many documents]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[many people on one document]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[a folder that leads to many documents]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[many pages below one]
+FAILED tests/test_tk349_scope_counts.py::test_a_team_add_re_evaluates_only_the_person_who_joined
+FAILED tests/test_tk349_scope_counts.py::test_the_count_sees_whole_object_scopes
+FAILED tests/test_tk349_write_seams.py::test_a_lookup_sees_the_rows_that_wait
+FAILED tests/test_tk349_write_seams.py::test_sabotage_a_lookup_reads_past_what_waits
+FAILED tests/test_tk349_write_seams.py::test_a_build_inside_a_call_and_writes_after_it[full]
+FAILED tests/test_tk349_write_seams.py::test_a_build_inside_a_call_and_writes_after_it[residue]
+FAILED tests/test_tk349_write_seams.py::test_a_build_between_the_nodes_of_a_write
+FAILED tests/test_tk403_bulk_steps.py::test_a_call_cut_after_the_nodes_were_created_commits_none_of_them
+FAILED tests/test_tk339_paranoia_worklist.py::test_boolean_flip_without_a_report_is_refused[add]
+45 failed, 615 passed in 587.87s (0:09:47)

@@ -1,0 +1,14 @@
+Jira full (63.6 M pairs)
+  B in                     2415 s   (35.4 us a pair at 0.2; constant rate would give 2250 s)   extra memory   474 MB
+  B out                    3011 s   (43.4 us a pair at 0.2; constant rate would give 2759 s)   extra memory   961 MB
+  P in                     1107 s   (16.9 us a pair at 0.2; constant rate would give 1074 s)   extra memory  2010 MB
+  P out                    1940 s   (27.3 us a pair at 0.2; constant rate would give 1739 s)   extra memory  1215 MB
+  B, bound 200k, in        2306 s   (32.7 us a pair at 0.2; constant rate would give 2079 s)   extra memory   687 MB
+  B, bound 200k, out       2233 s   (32.4 us a pair at 0.2; constant rate would give 2058 s)   extra memory   608 MB
+Confluence 5% full (12.17 M pairs)
+  B in                      672 s   (52.6 us a pair at 0.2; constant rate would give 640 s)   extra memory     9 MB
+  B out                     549 s   (44.2 us a pair at 0.2; constant rate would give 538 s)   extra memory   567 MB
+  P in                      487 s   (37.8 us a pair at 0.2; constant rate would give 460 s)   extra memory   566 MB
+  P out                     450 s   (35.5 us a pair at 0.2; constant rate would give 432 s)   extra memory   635 MB
+  B, bound 200k, in         456 s   (36.4 us a pair at 0.2; constant rate would give 443 s)   extra memory   508 MB
+  B, bound 200k, out        500 s   (39.1 us a pair at 0.2; constant rate would give 476 s)   extra memory  -218 MB

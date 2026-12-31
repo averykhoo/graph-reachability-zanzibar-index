@@ -1,0 +1,29 @@
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'keys': 12955}
+jira0.05|a big group halves=1
+reach_in rows 1370684 closure pairs 229045154 EQUAL []
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'keys': 12955}
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'keys': 12955}
+jira0.05|a big group halves=2
+reach_in rows 1370684 closure pairs 224273629 EQUAL []
+    proto: {'blocks': 2, 'flushes': 24, 'flips': 583300, 'in_rows': 2495, 'out_rows': 47215, 'distinct_sets': 57, 'keys': 2493}
+confluence0.05-r0.05|a big group halves=1
+reach_in rows 444304 closure pairs 10469235 EQUAL []
+    proto: {'blocks': 2, 'flushes': 24, 'flips': 583300, 'in_rows': 2495, 'out_rows': 47215, 'distinct_sets': 57, 'keys': 2493}
+    proto: {'blocks': 2, 'flushes': 34, 'flips': 583300, 'in_rows': 2495, 'out_rows': 67513, 'distinct_sets': 78, 'keys': 2493}
+confluence0.05-r0.05|a big group halves=2
+reach_in rows 444142 closure pairs 9883385 EQUAL []
+    proto: {'keys': 1654, 'flushes': 23, 'flips': 138936, 'in_rows': 1654, 'out_rows': 9240, 'distinct_sets': 23}
+confluence0.05-r0.05|a page is halves=1
+reach_in rows 443226 closure pairs 9743525 EQUAL []
+    proto: {'keys': 1654, 'flushes': 23, 'flips': 138936, 'in_rows': 1654, 'out_rows': 9240, 'distinct_sets': 23}
+    proto: {'keys': 1654, 'flushes': 19, 'flips': 138936, 'in_rows': 1654, 'out_rows': 5880, 'distinct_sets': 19}
+confluence0.05-r0.05|a page is halves=2
+reach_in rows 444142 closure pairs 9883385 EQUAL []
+PLANTED
+PLANTED: one subject left out of one row
+    proto: {'blocks': 6, 'flushes': 120, 'flips': 1360396, 'in_rows': 7341, 'out_rows': 105319, 'distinct_sets': 1576, 'keys': 3671}
+confluence0.05-r0.05|a big group insert, default bound vs 200000
+reach_in rows 444304 closure pairs 10469235 EQUAL []
+jira0.05|a big group insert, default bound vs 200000
+reach_in rows 1370684 closure pairs 229045154 EQUAL []
+reach_in rows 149279 closure pairs 31939831 DIFF [('reach_in', (201218, 1), (201218, 1)), ('out', 55881, 55881, [(65901, 49, b'Zcg\x7fp\x90\xb1\xc2\x80\xc1\xc6\x82\x81\x9fON\xa6\x81\x1d\xc8?\xd8\xcc\xfc\xe1\x01X\x84\xad\xa1\x11\xca\x84J1V\x14\x00\x99 \xe2@C\xac\x03\xc3yv\xf6\x8a\x82\x06\x08\xd1\x0e\

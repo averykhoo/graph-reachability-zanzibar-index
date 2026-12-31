@@ -1,0 +1,25 @@
+world | write | half | tree | wall s (each run) | cpu s (each run) | statements | extra MB | file growth MB
+jira0.05 | group grant | insert | B | 140.9, 126.5 | 140.8, 126.4 | 17,004 | 143, 146 | 1.1
+jira0.05 | group grant | delete | B | 168.9, 137.4 | 168.7, 137.4 | 17,226 | 58, 55 | 1.2
+jira0.05 | group grant | insert | P | 75.0, 72.0 | 74.8, 71.9 | 9,171 | 191, 191 | 1.0
+jira0.05 | group grant | delete | P | 89.9, 84.9 | 89.8, 84.8 | 23,728 | 46, 43 | 1.0
+confluence0.05-r0.05 | group grant | insert | B | 20.6, 23.3 | 20.6, 23.3 | 4,866 | 79, 79 | 0.5
+confluence0.05-r0.05 | group grant | delete | B | 20.2, 25.2 | 20.2, 25.1 | 4,094 | 13, 10 | 0.5
+confluence0.05-r0.05 | group grant | insert | P | 13.4, 15.8 | 13.4, 15.7 | 3,925 | 71, 71 | 0.5
+confluence0.05-r0.05 | group grant | delete | P | 14.9, 16.9 | 14.9, 16.9 | 6,670 | 5, 6 | 0.5
+confluence0.05-r0.05 | page | insert | B | 5.5, 5.4 | 5.5, 5.4 | 968 | 62, 62 | 0.0
+confluence0.05-r0.05 | page | delete | B | 5.0, 8.2 | 5.0, 8.1 | 931 | 4, 3 | 0.1
+confluence0.05-r0.05 | page | insert | P | 4.5, 4.3 | 4.4, 4.3 | 3,532 | 23, 22 | 0.0
+confluence0.05-r0.05 | page | delete | P | 4.2, 4.7 | 4.2, 4.7 | 1,781 | 10, 10 | 0.1
+jira0.2 | group grant | insert | B | 535.0 | 534.3 | 66,097 | 202 | 6.0
+jira0.2 | group grant | delete | B | 656.0 | 655.2 | 75,385 | 216 | 6.5
+jira0.2 | group grant | insert | P | 255.3 | 254.8 | 29,878 | 511 | 5.8
+jira0.2 | group grant | delete | P | 413.4 | 412.6 | 75,961 | 250 | 5.8
+confluence0.2-r0.05 | group grant | insert | B | 161.4 | 161.2 | 30,546 | 64 | 2.3
+confluence0.2-r0.05 | group grant | delete | B | 135.6 | 135.5 | 29,756 | 131 | 2.4
+confluence0.2-r0.05 | group grant | insert | P | 115.9 | 115.7 | 34,436 | 177 | 2.3
+confluence0.2-r0.05 | group grant | delete | P | 109.0 | 109.0 | 48,383 | 140 | 2.4
+confluence0.2-r0.05 | page | insert | B | 39.7 | 39.6 | 6,191 | 101 | 0.1
+confluence0.2-r0.05 | page | delete | B | 44.2 | 44.1 | 13,997 | 18 | 1.1
+confluence0.2-r0.05 | page | insert | P | 40.3 | 40.2 | 36,934 | 145 | 0.1
+confluence0.2-r0.05 | page | delete | P | 36.1 | 35.9 | 24,365 | 6 | 1.1

@@ -1,0 +1,425 @@
+######## jB.insert
+== innermost frame kind
+   78.1%  library python
+    9.6%  sqlalchemy orm/sqlmodel/pydantic
+    6.7%  sqlite execute/fetch
+    3.4%  other sqlalchemy
+    2.1%  stdlib/other
+== innermost library function
+    7.0%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    4.5%  encode_bits (zanzibar/graphindex/pairsets.py)
+    4.2%  rows_by_key (zanzibar/graphindex/core.py)
+    3.9%  SetWrites.send_new (zanzibar/graphindex/pairwrites.py)
+    3.7%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    3.6%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    3.6%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    3.6%  Overlay._add (zanzibar/graphindex/overlay.py)
+    3.5%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    3.4%  decode_bits (zanzibar/graphindex/pairsets.py)
+    3.0%  Overlay._get (zanzibar/graphindex/overlay.py)
+    2.9%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.7%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.3%  ReachabilityIndex._change_edges_from_unreached (zanzibar/graphindex/core.py)
+    2.3%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    2.0%  InRow.put (zanzibar/graphindex/pairsets.py)
+    1.9%  persisted_id (zanzibar/graphindex/core.py)
+    1.7%  Overlay._set (zanzibar/graphindex/overlay.py)
+    1.7%  _decode_set (zanzibar/graphindex/pairsets.py)
+    1.6%  _set_planes (zanzibar/graphindex/pairsets.py)
+    1.5%  rows_by_id (zanzibar/graphindex/core.py)
+    1.5%  _run_sql (zanzibar/graphindex/core.py)
+== inclusive
+  100.0%  _write (
+   43.5%  _change_edges_from_unreached
+   32.5%  _insert_edges
+   32.2%  send_new
+   22.8%  _add_direct_edge_unsafe
+   18.0%  _apply_in
+   16.7%  _read (
+   16.0%  read_block
+   12.7%  _apply_out
+    7.8%  _set (
+    6.6%  _keys_heard
+    5.8%  change_block
+    4.9%  decode_in
+    4.5%  _send_edges
+    4.5%  send_stored
+    3.6%  _select_nodes
+    3.5%  _map_deltas_to_keys
+    2.5%  encode_in
+    1.9%  _feed
+    1.5%  _decide_piece
+    0.0%  _apply_where
+    0.0%  _flush (
+######## jB.delete
+== innermost frame kind
+   79.9%  library python
+    8.1%  sqlalchemy orm/sqlmodel/pydantic
+    6.4%  sqlite execute/fetch
+    3.2%  other sqlalchemy
+    2.4%  stdlib/other
+== innermost library function
+    5.9%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    4.8%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    4.7%  rows_by_key (zanzibar/graphindex/core.py)
+    4.2%  Overlay._add (zanzibar/graphindex/overlay.py)
+    4.1%  encode_bits (zanzibar/graphindex/pairsets.py)
+    4.0%  InRow.get (zanzibar/graphindex/pairsets.py)
+    3.6%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    3.5%  SetWrites.send_stored (zanzibar/graphindex/pairwrites.py)
+    3.5%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    3.0%  decode_bits (zanzibar/graphindex/pairsets.py)
+    2.8%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.6%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.4%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    2.3%  bits_of (zanzibar/graphindex/pairsets.py)
+    2.2%  InRow.put (zanzibar/graphindex/pairsets.py)
+    2.2%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    1.8%  rows_by_id (zanzibar/graphindex/core.py)
+    1.7%  persisted_id (zanzibar/graphindex/core.py)
+    1.5%  _counts (zanzibar/graphindex/pairfacts.py)
+    1.5%  PairSets.apply (zanzibar/graphindex/pairsets.py)
+    1.4%  Overlay._set (zanzibar/graphindex/overlay.py)
+    1.4%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+== inclusive
+  100.0%  _write (
+   40.8%  _change_edges_from_unreached
+   36.2%  _send_edges
+   36.2%  send_stored
+   25.4%  _add_direct_edge_unsafe
+   22.7%  read_block
+   19.2%  _apply_in
+   16.0%  _read (
+   11.4%  _apply_out
+   10.0%  change_block
+    6.3%  _keys_heard
+    6.0%  _set (
+    3.7%  decode_in
+    3.2%  _map_deltas_to_keys
+    2.9%  _gc_public_node
+    2.6%  _select_nodes
+    1.9%  _feed
+    1.8%  encode_in
+    1.1%  _decide_piece
+    0.7%  _insert_edges
+    0.3%  send_new
+    0.0%  _apply_where
+    0.0%  _flush (
+######## cB.insert
+== innermost frame kind
+   71.3%  library python
+   15.8%  sqlalchemy orm/sqlmodel/pydantic
+    6.6%  other sqlalchemy
+    4.1%  sqlite execute/fetch
+    2.2%  stdlib/other
+== innermost library function
+    8.4%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    7.8%  _read (zanzibar/graphindex/blocks.py)
+    6.6%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    5.6%  persisted_id (zanzibar/graphindex/core.py)
+    4.7%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    3.6%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    3.4%  rows_by_id (zanzibar/graphindex/core.py)
+    3.3%  Overlay._add (zanzibar/graphindex/overlay.py)
+    2.4%  encode_bits (zanzibar/graphindex/pairsets.py)
+    2.3%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.3%  Overlay._get (zanzibar/graphindex/overlay.py)
+    2.1%  ReachabilityIndex._change_edges_from_unreached (zanzibar/graphindex/core.py)
+    2.1%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    2.0%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.0%  rows_by_key (zanzibar/graphindex/core.py)
+    2.0%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+    1.9%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    1.8%  InRow.put (zanzibar/graphindex/pairsets.py)
+    1.3%  Overlay.load_nodes (zanzibar/graphindex/overlay.py)
+    1.3%  _write (zanzibar/graphindex/blocks.py)
+    1.2%  SetWrites.send_new (zanzibar/graphindex/pairwrites.py)
+    1.2%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+== inclusive
+  100.0%  _write (
+   43.1%  _change_edges_from_unreached
+   31.0%  _read (
+   16.1%  _insert_edges
+   15.9%  send_new
+   12.2%  read_block
+    7.1%  _keys_heard
+    6.9%  _apply_out
+    6.9%  _select_nodes
+    6.1%  _apply_in
+    4.5%  _decide_piece
+    4.5%  _set (
+    4.2%  _map_deltas_to_keys
+    2.2%  decode_in
+    1.4%  _feed
+    0.2%  _apply_where
+    0.1%  encode_in
+    0.1%  _send_edges
+    0.1%  send_stored
+    0.1%  _flush (
+    0.0%  change_block
+    0.0%  _add_direct_edge_unsafe
+######## cB.delete
+== innermost frame kind
+   75.2%  library python
+   13.3%  sqlalchemy orm/sqlmodel/pydantic
+    5.4%  other sqlalchemy
+    3.8%  sqlite execute/fetch
+    2.3%  stdlib/other
+== innermost library function
+    7.8%  _read (zanzibar/graphindex/blocks.py)
+    7.2%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    5.1%  persisted_id (zanzibar/graphindex/core.py)
+    4.8%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    4.3%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    3.8%  InRow.get (zanzibar/graphindex/pairsets.py)
+    3.7%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    3.0%  Overlay._add (zanzibar/graphindex/overlay.py)
+    2.4%  rows_by_id (zanzibar/graphindex/core.py)
+    2.3%  SetWrites.send_stored (zanzibar/graphindex/pairwrites.py)
+    2.2%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    2.1%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.1%  encode_bits (zanzibar/graphindex/pairsets.py)
+    2.0%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.0%  InRow.put (zanzibar/graphindex/pairsets.py)
+    1.9%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    1.9%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    1.9%  rows_by_key (zanzibar/graphindex/core.py)
+    1.7%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+    1.5%  Overlay.load_nodes (zanzibar/graphindex/overlay.py)
+    1.4%  _Piece._down (zanzibar/graphindex/blocks.py)
+    1.4%  _write (zanzibar/graphindex/blocks.py)
+== inclusive
+   99.9%  _write (
+   40.0%  _change_edges_from_unreached
+   33.1%  _read (
+   21.0%  _send_edges
+   21.0%  send_stored
+   10.2%  _apply_in
+    7.1%  _keys_heard
+    6.6%  _apply_out
+    5.1%  _select_nodes
+    4.4%  _map_deltas_to_keys
+    3.9%  read_block
+    3.8%  _decide_piece
+    2.8%  _set (
+    1.4%  _feed
+    1.3%  decode_in
+    0.7%  _insert_edges
+    0.7%  _gc_public_node
+    0.4%  _apply_where
+    0.3%  send_new
+    0.2%  encode_in
+    0.0%  _flush (
+######## c2B.insert
+== innermost frame kind
+   73.4%  library python
+   12.6%  sqlalchemy orm/sqlmodel/pydantic
+    6.5%  sqlite execute/fetch
+    5.9%  other sqlalchemy
+    1.6%  stdlib/other
+== innermost library function
+    7.0%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    6.4%  _read (zanzibar/graphindex/blocks.py)
+    6.2%  encode_bits (zanzibar/graphindex/pairsets.py)
+    6.1%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    4.4%  persisted_id (zanzibar/graphindex/core.py)
+    3.9%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    3.7%  decode_bits (zanzibar/graphindex/pairsets.py)
+    3.6%  Overlay._add (zanzibar/graphindex/overlay.py)
+    3.5%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+    2.9%  rows_by_key (zanzibar/graphindex/core.py)
+    2.9%  rows_by_id (zanzibar/graphindex/core.py)
+    2.6%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    2.2%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    2.1%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    1.9%  Overlay._get (zanzibar/graphindex/overlay.py)
+    1.8%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    1.6%  ReachabilityIndex._change_edges_from_unreached (zanzibar/graphindex/core.py)
+    1.5%  PairSets._family_rows (zanzibar/graphindex/pairsets.py)
+    1.5%  SetWrites.send_new (zanzibar/graphindex/pairwrites.py)
+    1.4%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    1.4%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    1.4%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+== inclusive
+  100.0%  _write (
+   47.1%  _change_edges_from_unreached
+   32.7%  _read (
+   27.2%  _insert_edges
+   27.0%  send_new
+   19.4%  _apply_out
+    8.9%  read_block
+    7.4%  _select_nodes
+    5.1%  _keys_heard
+    4.6%  _apply_in
+    3.3%  _decide_piece
+    3.2%  _map_deltas_to_keys
+    3.0%  _set (
+    1.4%  decode_in
+    1.1%  _feed
+    0.1%  _apply_where
+    0.1%  encode_in
+    0.1%  _send_edges
+    0.1%  send_stored
+    0.0%  _flush (
+######## c2B.delete
+== innermost frame kind
+   74.6%  library python
+   12.0%  sqlalchemy orm/sqlmodel/pydantic
+    6.1%  sqlite execute/fetch
+    5.5%  other sqlalchemy
+    1.8%  stdlib/other
+== innermost library function
+    6.6%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    6.4%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    6.4%  encode_bits (zanzibar/graphindex/pairsets.py)
+    5.8%  _read (zanzibar/graphindex/blocks.py)
+    4.6%  persisted_id (zanzibar/graphindex/core.py)
+    3.6%  decode_bits (zanzibar/graphindex/pairsets.py)
+    3.5%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+    3.1%  InRow.get (zanzibar/graphindex/pairsets.py)
+    3.1%  Overlay._add (zanzibar/graphindex/overlay.py)
+    2.9%  rows_by_key (zanzibar/graphindex/core.py)
+    2.7%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    2.6%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    2.5%  rows_by_id (zanzibar/graphindex/core.py)
+    1.9%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    1.9%  SetWrites.send_stored (zanzibar/graphindex/pairwrites.py)
+    1.8%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    1.7%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    1.6%  InRow.put (zanzibar/graphindex/pairsets.py)
+    1.6%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    1.6%  PairSets._family_rows (zanzibar/graphindex/pairsets.py)
+    1.5%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    1.3%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+== inclusive
+  100.0%  _write (
+   49.4%  _change_edges_from_unreached
+   31.4%  _send_edges
+   31.4%  send_stored
+   30.1%  _read (
+   19.4%  _apply_out
+    8.4%  _apply_in
+    7.0%  _select_nodes
+    5.1%  _keys_heard
+    3.6%  read_block
+    3.1%  _map_deltas_to_keys
+    2.8%  _decide_piece
+    2.5%  _set (
+    1.3%  decode_in
+    1.2%  _feed
+    0.7%  _gc_public_node
+    0.5%  _insert_edges
+    0.3%  send_new
+    0.2%  encode_in
+    0.1%  _apply_where
+######## jP.insert
+== innermost frame kind
+   76.3%  library python
+    9.0%  sqlite execute/fetch
+    6.4%  sqlalchemy orm/sqlmodel/pydantic
+    4.7%  other sqlalchemy
+    3.6%  stdlib/other
+== innermost library function
+   13.1%  encode_bits (zanzibar/graphindex/pairsets.py)
+    7.6%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    7.0%  decode_bits (zanzibar/graphindex/pairsets.py)
+    5.8%  rows_by_key (zanzibar/graphindex/core.py)
+    5.6%  Overlay._add (zanzibar/graphindex/overlay.py)
+    5.2%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    4.7%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    4.1%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+    3.7%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    2.7%  persisted_id (zanzibar/graphindex/core.py)
+    2.5%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+    2.4%  _write.<locals>.<lambda> (zanzibar/graphindex/bulkproto.py)
+    2.1%  _read (zanzibar/graphindex/blocks.py)
+    2.0%  _run_sql (zanzibar/graphindex/core.py)
+    1.9%  _write (zanzibar/graphindex/bulkproto.py)
+    1.8%  PairSets._family_rows (zanzibar/graphindex/pairsets.py)
+    1.8%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    1.5%  rows_by_id (zanzibar/graphindex/core.py)
+    1.4%  pair_key (zanzibar/graphindex/pairfacts.py)
+    1.3%  _flush (zanzibar/graphindex/bulkproto.py)
+    1.0%  update_rows (zanzibar/graphindex/core.py)
+    1.0%  Overlay.from_among (zanzibar/graphindex/overlay.py)
+== inclusive
+  100.0%  _write (
+   40.0%  _flush (
+   34.1%  _apply_out
+   31.9%  _read (
+   20.2%  read_block
+   11.8%  _keys_heard
+    6.4%  _map_deltas_to_keys
+    4.7%  _add_direct_edge_unsafe
+    4.0%  _select_nodes
+    3.0%  _set (
+    2.8%  _decide_piece
+    2.6%  _change_edges_from_unreached
+    2.3%  decode_in
+    0.4%  change_row
+    0.3%  feed_sets
+    0.2%  encode_in
+    0.1%  _insert_edges
+    0.1%  send_new
+    0.1%  _apply_where
+    0.0%  _feed
+    0.0%  change_block
+    0.0%  _apply_in
+    0.0%  _send_edges
+    0.0%  send_stored
+    0.0%  _gc_public_node
+######## jP.delete
+== innermost frame kind
+   78.6%  library python
+    8.0%  sqlite execute/fetch
+    5.7%  sqlalchemy orm/sqlmodel/pydantic
+    4.7%  other sqlalchemy
+    3.0%  stdlib/other
+== innermost library function
+   12.7%  bits_of (zanzibar/graphindex/pairsets.py)
+   10.6%  encode_bits (zanzibar/graphindex/pairsets.py)
+    6.9%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    6.0%  decode_bits (zanzibar/graphindex/pairsets.py)
+    5.7%  rows_by_key (zanzibar/graphindex/core.py)
+    4.5%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    4.3%  Overlay._add (zanzibar/graphindex/overlay.py)
+    3.9%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    3.4%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+    3.1%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    2.5%  _write.<locals>.<lambda> (zanzibar/graphindex/bulkproto.py)
+    2.3%  persisted_id (zanzibar/graphindex/core.py)
+    1.9%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+    1.9%  _read (zanzibar/graphindex/blocks.py)
+    1.9%  rows_by_id (zanzibar/graphindex/core.py)
+    1.7%  _run_sql (zanzibar/graphindex/core.py)
+    1.6%  _write (zanzibar/graphindex/bulkproto.py)
+    1.4%  PairSets._family_rows (zanzibar/graphindex/pairsets.py)
+    1.4%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    1.3%  pair_key (zanzibar/graphindex/pairfacts.py)
+    1.1%  _flush (zanzibar/graphindex/bulkproto.py)
+    0.9%  update_rows (zanzibar/graphindex/core.py)
+== inclusive
+  100.0%  _write (
+   32.8%  _flush (
+   27.9%  _apply_out
+   26.6%  _read (
+   16.5%  read_block
+   15.7%  _gc_public_node
+    9.7%  _keys_heard
+    5.3%  _map_deltas_to_keys
+    4.0%  _add_direct_edge_unsafe
+    3.9%  _change_edges_from_unreached
+    3.3%  _select_nodes
+    1.9%  _decide_piece
+    1.7%  _set (
+    1.3%  decode_in
+    0.4%  feed_sets
+    0.3%  change_row
+    0.3%  encode_in
+    0.1%  _send_edges
+    0.1%  send_stored
+    0.0%  _apply_where
+    0.0%  change_block
+    0.0%  _insert_edges
+    0.0%  _apply_in
+    0.0%  _feed
