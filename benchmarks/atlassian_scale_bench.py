@@ -253,9 +253,10 @@ def free_mb() -> float | None:
     return None
 
 
-def make_engine(path: Path, wal: bool = False):
+def make_engine(path: Path, wal: bool = False, cache_mb: int | None = None):
     """``wal``: the settings ``BitmapStore`` documents, WAL with ``synchronous=NORMAL``. Otherwise
-    those of the TK-314 cells, which keep nothing safe from a crash."""
+    those of the TK-314 cells, which keep nothing safe from a crash. ``cache_mb``: SQLite's page cache of each
+    connection; None leaves SQLite's own 2 MB."""
     eng = create_engine(f'sqlite:///{path}')
 
     @event.listens_for(eng, 'connect')
@@ -263,6 +264,8 @@ def make_engine(path: Path, wal: bool = False):
         c = dbapi.cursor()
         c.execute(f"PRAGMA synchronous={'NORMAL' if wal else 'OFF'}")
         c.execute(f"PRAGMA journal_mode={'WAL' if wal else 'MEMORY'}")
+        if cache_mb is not None:
+            c.execute(f'PRAGMA cache_size={-1024 * int(cache_mb)}')     # negative: in KiB
         c.close()
     return eng
 
@@ -295,6 +298,7 @@ class Target:
         self.info: dict = {}
         self.label = ''
         self.wal = False                # SQLite: see make_engine
+        self.cache_mb: int | None = None
 
     def begin(self, label: str) -> None:
         if self.kind == 'sqlite':
@@ -310,7 +314,7 @@ class Target:
 
     def engine(self):
         if self.kind == 'sqlite':
-            eng = make_engine(self.path, self.wal)
+            eng = make_engine(self.path, self.wal, self.cache_mb)
         else:
             eng = create_engine(self.dsn, connect_args={'options': f'-csearch_path={self.schema_name}'})
         info = live_dialect(eng)
@@ -959,7 +963,9 @@ def make_target(a, dbdir: Path) -> Target:
         if not dsn:
             raise SystemExit('--db pg needs --dsn or ZANZIBAR_TEST_DSN: refusing to run a "PG" cell without one')
         return Target('pg', dbdir, dsn)
-    return Target('sqlite', dbdir)
+    target = Target('sqlite', dbdir)
+    target.cache_mb = getattr(a, 'sqlite_cache_mb', None)
+    return target
 
 
 def run_cell(a) -> int:
@@ -2255,6 +2261,8 @@ def arg_parser() -> argparse.ArgumentParser:
     p.add_argument('--keep-db', action='store_true', dest='keep_db', help='bitmap: leave the SQLite file (default: deleted at the end)')
     f = p.add_argument_group('--mode full (benchmarks/full_scale.py)')
     f.add_argument('--slow-s', type=float, default=2.0, dest='slow_s', help='a lookup is not asked again after a call that takes longer, a check or write is asked twice at most; no p95')
+    f.add_argument('--sqlite-cache-mb', type=int, default=None, help='SQLite page cache of each connection, for an extra measurement (default: '
+                   'SQLite\'s own 2 MB); give it records of its own (--out), a report takes the last run of a cell')
     f.add_argument('--again', action='store_true', help='run the cell even when --out says it already finished with this code and these options')
     f.add_argument('--seed-cache', default=None, dest='seed_cache',
                    help='keep the seeded database here (PostgreSQL: a database tk334_seed_<key>_<run> on the server) and copy it for each cell')
@@ -2295,6 +2303,8 @@ def _main() -> int:
         from benchmarks import full_scale
         a.out = a.out or f'tk334_full_{datetime.date.today().isoformat()}.jsonl'
         if a.mode == 'report-full':
+            if not resolve_out(a.out).is_file():   # an empty report would pass for a good one (TK-334)
+                p.error(f'there is no record file {resolve_out(a.out)}')
             page, failed = full_scale.report_and_verdict(resolve_out(a.out))
             print(page)
             return int(failed)

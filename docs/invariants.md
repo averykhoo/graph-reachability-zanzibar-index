@@ -370,3 +370,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** the set write is about twice as fast on a Jira grant but costs about 2 GB more memory and a second write path where a mistake is a stale ALLOW
 - **control:** reduce: the final benchmark records its time and memory; prototype.patch in docs/evidence/tk404-step-5-2026-12-31 is ready to pick up
 - **from:** TK-403, session 2026-12-26a
+
+## RISK-53: The comparison with the released versions used small stores, and never both versions running at once
+
+- **affects:** anyone who runs an old and a new version on one database at the same time
+- **why not eliminated:** full-size stores are compared by the final benchmark referee, not with an old release
+- **control:** individual: the refusal of an index behind the log (TK-390) and the final run referee
+- **from:** TK-372, session 2026-12-26a

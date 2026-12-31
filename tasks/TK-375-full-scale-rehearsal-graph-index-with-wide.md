@@ -4,12 +4,14 @@ id: TK-375
 title: 'Full-scale rehearsal: graph index with wide writes'
 brief: Row M2 of docs/tk334-breakdown-2026-12-26.md
 pri: LATER
-state: open
+state: closed
 deps: [TK-372, TK-363]
 source: session 2026-12-26a
 created: 2026-12-26
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Rehearsal, graph: 0.11, 0.3, then full Jira; wide writes with the size limit on and off.
@@ -36,3 +38,5 @@ every write figure with its pairs; each refusal expected and named. Decides whet
 - 2026-12-26a (claude-code/cloud): RUN 2026-12-28: team bitmap, confluence-5 bitmap and team graph ended with exit 0, referee 49,589 right, 0 wrong. docs/evidence/m1-second-trials-2026-12-28/README.md
 - 2026-12-26a (claude-code/cloud): Trial of the confluence-50 graph cell: docs/evidence/m2-graph-trials-2026-12-28/README.md. 14,719 right, 0 wrong. Jira and confluence-5 follow in the same run.
 - 2026-12-26a (claude-code/cloud): Full Jira graph cell, second trial at 6d7be7f, still running: check 0.38 ms p50 (was 7.7), store open peak 4.77 GB (was 9.7), big group gets a project 4190 s, the first time that write finished. Times taken beside other work.
+- 2026-12-26a (claude-code/cloud): closed: Graph index: all four cells finished at full size as trials (docs/evidence/m2-graph-trials-2026-12-29), wide writes without a cut; again at a small scale after the change log went. Whether wide writes need more work was decided on TK-403.
+  residual risk: none
