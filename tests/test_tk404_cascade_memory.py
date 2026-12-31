@@ -140,7 +140,7 @@ class _Both:
         assert {tuple(h) for h in heard} == fed, (
             'heard and not fed', sorted({tuple(h) for h in heard} - fed)[:3],
             'fed and not heard', sorted(fed - {tuple(h) for h in heard})[:3])
-        for c in made:                                  # a follower's replay, held strictly
+        for c in made:                                  # they add up to the stored pairs, strictly
             pair = (c.subject_node_id, c.object_node_id)
             assert (pair in self.pairs) is (c.action == 'REMOVED'), c
             self.pairs ^= {pair}

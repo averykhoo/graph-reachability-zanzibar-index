@@ -70,6 +70,9 @@ The next version, and a breaking one.
 - A write that changes what very many users can see is much faster where a permission is
   inherited down a tree, and takes far less memory: the graph index works through one depth of the
   tree at a time and reads its own changes back a piece at a time.
+- A write now holds at most about 200,000 changed pairs in memory before it sends them in parts, where
+  0.1.4 held 50,000, and still four times that many it has only read. Very wide writes were 8 to 31
+  percent faster on SQLite and took up to 0.3 GB more memory.
 
 ### Fixed
 

@@ -1,5 +1,5 @@
 """The matrix and the hypothesis campaign with an ``Overlay`` that sends after one pair, and
-after five. With the shipped bound (50,000) no world of these tests ever sends early, so what
+after five. With the shipped bound (200,000) no world of these tests ever sends early, so what
 happens between two sends of one write, and after what was read has been forgotten, would go
 untested. The tests are the ones of ``test_matrix`` and ``test_hypothesis``, unchanged.
 

@@ -2596,7 +2596,7 @@ no-Lean-impact change, not perf only.)*
   notes no change, and no Lean definition describes it. The full paranoia tier holds the set against
   the pairs the writes touched (`src/zanzibar/graphindex/invariants.py::check_changes_reported`). Nets:
   `tests/test_tk404_cascade_memory.py` (what is heard adds up to what is stored; savepoints, failed
-  runs, reused node ids), `tests/test_tk404_changes_reported.py`, `tests/test_tk79_changes_replica.py`.
+  runs, reused node ids), `tests/test_tk404_changes_reported.py`, `tests/test_tk79_subject_gc_strip_arm.py`.
 
 ---
 

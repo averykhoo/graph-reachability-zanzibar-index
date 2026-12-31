@@ -1,5 +1,9 @@
 # TK-403: bulk write of the graph index, design from a measured prototype (ACTIVE-PLAN, 2026-12-30)
 
+> **Correction, 2026-12-31:** step 4, the set write, is not built: see
+> [`docs/evidence/tk404-step-5-2026-12-31/README.md`](evidence/tk404-step-5-2026-12-31/README.md). The change log is
+> removed, so every row-write estimate below (one log row per pair) is void.
+
 > **Coordinator, 2026-12-30 (REASONED):** steps 1 and 2 are to be built now. Open call 1 (set write: build or shelve) is
 > NOT settled: it is decided after TK-404 (outbox off by default), from a run of the prototype with the outbox off on the
 > same reduced sites, because the two gains have only been measured apart. The prototype, scripts and raw logs are tracked

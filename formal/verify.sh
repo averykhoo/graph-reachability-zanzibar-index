@@ -788,7 +788,13 @@ MIN_CONF_ALL=1297
 #   cursors, `prune_outbox` and the guide page that followed the log.
 # RAISED 2026-12-31 (TK-404 step 3 fix round): 8557 -> 8559, `--collect-only`; two savepoint ``close`` cases in
 #   tests/test_tk404_changes_reported.py.
-MIN_TESTS_ALL=8559
+# LOWERED 2026-12-31 (TK-404, the tests that only served the change log): 8559 -> 8547, `--collect-only` on both trees.
+#   13 ids went: 8 of tests/test_tk79_changes_replica.py (5 x test_drained_replica_matches_primary_closure,
+#   test_late_gc_rows_are_load_bearing, both strip_arm ones), 4 of tests/test_graphindex.py::TestReportedChanges
+#   (add_edge/remove_edge emits, transitive, delta_store_id) and
+#   tests/test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes. 1 came:
+#   tests/test_tk79_subject_gc_strip_arm.py, the rewrite of one of the 8.
+MIN_TESTS_ALL=8547
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -932,8 +938,11 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # LOWERED 2026-12-31 (TK-404 step 3, the change log removed): -12 collected, -11 on the server (PostgreSQL 16; 68 ids
 #   went and 56 came), the same subjects as the MIN_TESTS_ALL entry above.
 # RAISED 2026-12-31 (TK-404 step 3 fix round): +2 collected, +2 on the server (PostgreSQL 16), the same two cases.
-MIN_PG_ALL=3074
-MIN_PG_ON_SERVER=2463
+# LOWERED 2026-12-31 (TK-404, log-only tests): -1 collected, -1 on the server (PostgreSQL 16),
+#   tests/test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes (that module alone held 82,
+#   holds 81). The other removed ids are in no server-backed module.
+MIN_PG_ALL=3073
+MIN_PG_ON_SERVER=2462
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy

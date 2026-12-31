@@ -977,7 +977,7 @@ Each must be resolved or escalated before Phase 1 Lean. Proposed resolutions giv
   refusal beats a documented convention. The intended shape is an O(1) per-transaction
   check, outside the paranoia tiers. It is not a whole-store audit, and it is not a
   "no change after the last frontier" comparison: the cascade's own reconcile-time
-  GC makes changes late (`tests/test_tk79_changes_replica.py`), so that comparison
+  GC makes changes late (`tests/test_tk79_subject_gc_strip_arm.py`), so that comparison
   is REASONED to misfire. The check is not built yet; `TK3` carries it. The
   never-SCHEDULED half of I9 (a production entry point for `audit_fixpoint`) is `TK85`.
 - **A2 — Provisional-False recursion vs stratum iteration.** The oracle uses

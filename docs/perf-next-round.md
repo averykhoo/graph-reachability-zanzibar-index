@@ -46,19 +46,15 @@ measurement/gate hygiene.
   ~~`R6-10`~~ → ~~`R6-6`~~ → `R6-11` (cache torn down ~4× per reconcile — **not the 8× filed**,
   a cProfile `@contextmanager` artifact corrected 2026-08-21; one-line fix) →
   `R6-5` (32.7% ORM construction) → `R6-4` (30.1% and growing) → `R6-9` (4.51
-  point SELECTs per write) → `R6-18` (53.1% off the biggest table) → `R6-16`
-  (1.00 unconsumed outbox row per closure edge — co-design with `R6-7`/`R6-8`,
-  which read those rows as paranoia's worklist) → `R6-7`+`R6-8` (gate-only, but
-  per-commit cost grows **14×** over 336 commits) → `R6-1` (91.4% ceiling;
+  point SELECTs per write) → `R6-18` (53.1% off the biggest table) → `R6-1` (91.4% ceiling;
   prototype the two-tier memo first — the naive one is a correctness bug).
+  `R6-16`, `R6-7` and `R6-8` are closed as obsolete (2026-12-31): the change log they
+  were about is removed (DEC-50).
   ⚠ **Corrections measured 2026-09-22b, read them before sizing off the shares
   above** ([`docs/r6-sizing-census-2026-09-22.md`](r6-sizing-census-2026-09-22.md)):
   `R6-5`'s and `R6-4`'s headline shares **OVERLAP and cannot be added** — most of
   `R6-5`'s block is `R6-4`'s residue rows; `R6-9`'s instrument is mis-keyed, so the
-  fix cannot move its own headline; `R6-11`'s and `R6-16`'s wins are unmeasured
-  (only their churn/row-count is); and `R6-16`+`R6-7`+`R6-8` are ONE unit — taking
-  the two cheap checkers without the emit gate makes `verify_outbox_deltas`
-  silently vacuous. Four of the open rows had their prose corrected that session
+  fix cannot move its own headline; `R6-11`'s win is unmeasured (only its churn is). Four of the open rows had their prose corrected that session
   for describing a surface the code does not have.
   **Declined on an upper bound:** `R6-15` (topo sort is 0.9% of a bulk build),
   `R6-12` (1.00× intra-run), `R6-14` (5.0%), `R6-2` (24% of a non-bottleneck at
@@ -103,11 +99,8 @@ before reopening either.
   flow graph is now bridge-aware; both backends reject it. See
   `docs/spec-deviations.md` (2026-07-16 entry) and `HANDOFF.md`. Correctness
   parity, was never a perf item.
-- `invariants.py::verify_outbox_deltas` paranoia delta verifier is O(pairs × edges) per
-  commit — production-paranoia cost, out of scope for bench numbers; noted so
-  nobody profiles paranoia-on and panics. Now also filed as **R6-8** in the
-  round-6 audit (a per-source BFS rewrite) — still gate/full-tier scope, not a
-  bench item.
+- The full paranoia tier is a gate cost, not a bench item: do not profile with paranoia on.
+  Its per-pair delta verifier (**R6-8**) is gone with the change log (2026-12-31, DEC-50).
 - Dead ends already confirmed, do NOT chase: rc pre-guard on `_gc_subject_node`
   (bridge-stripping drops rc post-scan — load-bearing scan); removing
   `ops.new()` in `_starpop` without the `update` primitive (Population
@@ -132,11 +125,6 @@ composition-write round-trips that would change the modeled algorithm; leave the
 
 - **`session.refresh(cursor)`:** the double-apply guard under the lock and
   the input to P12b's guard. Stays.
-- **`outbox_watermark` capture-before-apply:** the cascade replay
-  boundary; frontier machinery is modeled (`frontierRowsAbove`/`frontierMax`,
-  `CORRESPONDENCE.md §5`). Other sessions legitimately raise the watermark
-  between transactions; a stale-low cache replays foreign deltas. One SELECT
-  per boolean write is the price. Stays.
 - **Transaction coupling / exactly-once (log INSERT flush / cursor UPDATE
   flush / COMMIT):** moving the cascade out of the write transaction, batching
   commits, async-first — genuine spec + Lean work (`ReachedByW3d2E` changes).

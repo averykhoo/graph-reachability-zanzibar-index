@@ -93,7 +93,7 @@ outside a cascade leaves are kept on the session until the transaction ends
 **What changed.** The wildcard spec and the boolean spec describe a write as row changes in the database, one after the other,
 that the next step reads back. `src/zanzibar/graphindex/overlay.py::Overlay` now holds the rows one write call has read and changed;
 the core, the bridges, the processor and the cascade's frontier read it first, and the database only for what it does not know. The rows go out
-when the outermost call ends (`::write_call`), or before a change that would make more than `::PAIRS_IN_MEMORY` (50,000) pairs wait.
+when the outermost call ends (`::write_call`), or before a change that would make more than `::PAIRS_IN_MEMORY` (50,000 then, 200,000 since 2026-12-31) pairs wait.
 The rows, and the order of the outbox rows, are those of before. On PostgreSQL that order used to follow the order in which the server returned
 rows, so it could differ from the one on SQLite; no difference was seen any more (`docs/tk349-seam-in-src-2026-12-25.md`).
 

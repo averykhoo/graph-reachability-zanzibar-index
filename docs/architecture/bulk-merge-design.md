@@ -71,4 +71,4 @@ It changes a modeled algorithm, so:
 2. Add-only merge behind a **distinct entry point**.
 3. Removes.
 
-⚠ Watch the P12c fence (outbox / watermark / cascade coupling).
+⚠ Watch the P12c fence (the coupling of a write to the cascade's in-memory changes).
