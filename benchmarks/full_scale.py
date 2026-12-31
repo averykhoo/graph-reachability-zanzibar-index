@@ -3144,7 +3144,8 @@ def summary_table(cells: dict, db: str, once: dict | None = None) -> list:
             return f"not measured: {stop['why']}" if stop else 'no record'
         r = max(got, key=lambda r: (r['extra_mb'] is not None, r['extra_mb'] or 0))
         lost = [f"{x['call']} {x['cut']}" for x in got if x['cut'] and not x['why_not'] and (x is not r)]
-        which = [r['call']] + [f"size {num(r['size'])}"] * (size is not None and r['size'] is not None) + [r['cut']] * bool(r['cut'] and not r['why_not'])
+        which = [r['call']] + [f"size {num(r['size'])}"] * (size is not None and r['size'] is not None) + [r['cut']] * bool(r['cut'] and not r['why_not']) \
+            + ['taken from the timed call'] * bool(r.get('from_timed_call'))      # not a fresh fork's figure (TK-334)
         return f"{mb_text(r)} ({', '.join(which)})" + (f" ({'; '.join(lost)})" if lost else '') + server_text(r['server'])
 
     def first_call(e: str, op: str) -> tuple:

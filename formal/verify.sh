@@ -798,7 +798,7 @@ MIN_CONF_ALL=1297
 #   went: 106 of tests/test_tasktool.py, 2 params of tests/test_read_scope_guard.py, 1 of
 #   tests/test_handoff_lint_warn_budget.py, 1 renamed in tests/test_tk130_handoff_size_caps.py. 2 came in the latter.
 #   No server-backed module changed, so the pg floors stand.
-MIN_TESTS_ALL=8447
+MIN_TESTS_ALL=8448
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #

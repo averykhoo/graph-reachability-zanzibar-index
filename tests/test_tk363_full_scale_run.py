@@ -1193,3 +1193,12 @@ def test_a_stage_of_a_cell_runs_with_the_page_cache_that_was_asked(run):
     rc, said = run.go('--only', 'one', extra=['--db', 'sqlite', '--sqlite-cache-mb', '64'])
     assert rc == 0, said
     assert [r['settings']['cache_size'] for r in run.records() if r['phase'] == 'build'] == [-65536]
+
+
+def test_the_summary_says_that_a_wide_writes_memory_is_of_its_timed_call():
+    """TK-334. SABOTAGE, seen red: the summary names the call only: ``assert 'taken from the timed call' in``
+    ``'... 100 + 5 (insert)'``."""
+    rec = dict(phase='mem', op='insert: a big group gets a project', kind='a big group gets a project', tuples=1, first=False,
+               call='insert', why_not=None, cut=None, base_mb=100.0, extra_mb=5.0, size=None, server=None, from_timed_call=True)
+    row = next(x for x in fs.summary_table({('graph', 'sqlite'): [rec]}, 'sqlite') if x.startswith('| add ONE tuple, expensive'))
+    assert '100 + 5 (insert, taken from the timed call)' in row
