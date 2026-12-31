@@ -29,3 +29,7 @@ about **which backend could host them**, not a feature to schedule: the set engi
 evaluates per call and memoizes nothing across queries, so it is the only plausible
 home, and supporting them on one backend would break the identical-semantics contract
 the two backends exist to hold. Anyone reopening this starts there, not at the parser.
+
+## Amendments
+
+- **2026-12-26a (claude-code/cloud):** Two of the non-goals here have no subject any more: async outbox workers and automatic outbox pruning. The outbox is removed (DEC-50). A feed of permission changes for outside readers stays a non-goal, now without a hook.
