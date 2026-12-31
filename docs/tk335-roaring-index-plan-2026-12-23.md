@@ -1,5 +1,7 @@
 # Roaring graph index: a per-subject bitmap cache (TK-335), and counting bitmaps for the closure (TK-345)
 
+FROZEN 2026-12-31 (session 2026-12-26a): TK-335, TK-345, TK-318 closed; below, the plan as it stood
+
 > **ACTIVE-PLAN**, opened 2026-12-23. Rows: `TK-335` (part 1), `TK-318` (its bitmap API), `TK-345` (part 2). Design only: no
 > source changed. Corrections append dated at the top; freeze when the rows close.
 

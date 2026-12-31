@@ -1,5 +1,7 @@
 # R6 triple plan: TK-233 + TK-234 + TK-238 (I10 scoping, per-source BFS, gated outbox emission), 2026-12-22
 
+FROZEN 2026-12-31 (session 2026-12-26a): below, the doc as it stood
+
 **Corrections, 2026-12-23 (TK-339, which built step 2, T3 and step 4; PROBED unless marked). They win over the body.**
 - §3.3's rule is WRONG after a savepoint rollback. "Recorded as inserted and exists now" fails a healthy commit when a
   pair was deleted and re-inserted in the savepoint, and "recorded as deleted and absent now" when it was inserted and
