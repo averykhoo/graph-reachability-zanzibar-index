@@ -19,3 +19,9 @@ Said about the change log of the graph index (the outbox, `DeltaOutbox`). Replac
 - What the `and` / `but not` rules need during a write is held in memory for the transaction and dropped after it.
 - Lost by this: a program can no longer read a list of permission changes. It can still follow the tuple log (`TupleLog`), the source of truth, which this does not touch.
 - Tests that used the log to check the index use the in-memory list of changes. The code stays in git history.
+
+## Amendments
+
+- **2026-12-26a (claude-code/cloud):** **Owner, 2026-12-31 (verbatim):** "Btw any stories or tests or tasks that depend on the changelog can probably be removed too, lmk or check w fable before removing but just assume it's all going away"
+
+  Checked with one fable agent (read only). No story depends on it. Tasks TK-233, TK-234, TK-335 and TK-340 close; the tests whose only subject was following the log are removed, and one of them is cut down because it holds the only fixture for a late clean-up step.
