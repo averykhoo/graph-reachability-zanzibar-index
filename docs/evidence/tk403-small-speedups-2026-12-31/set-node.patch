@@ -1,0 +1,131 @@
+diff --git a/src/zanzibar/graphindex/overlay.py b/src/zanzibar/graphindex/overlay.py
+index bf611b7..6c25628 100644
+--- a/src/zanzibar/graphindex/overlay.py
++++ b/src/zanzibar/graphindex/overlay.py
+@@ -37,6 +37,7 @@ from typing import Any, cast
+ 
+ from sqlalchemy import String, event, func, insert, literal, select, tuple_, union_all
+ from sqlalchemy.orm.attributes import set_committed_value
++from sqlalchemy.orm.base import instance_state
+ from sqlmodel import Session
+ 
+ from zanzibar._interrupt import poison
+@@ -100,6 +101,20 @@ class Record:
+         return not (self.stars or self.neg or self.upos)
+ 
+ 
++def _set_counts(node: Node, count: int, implicit: bool) -> None:
++    """``set_committed_value`` of a node's ``reference_count`` and ``implicit``. Those two calls
++    were most of ``set_node``, which runs for every direct edge (TK-403). On an object with no
++    change of its own and nothing expired they come to two stores in its ``__dict__``."""
++    state = instance_state(node)
++    if state.committed_state or state.expired_attributes:
++        set_committed_value(node, 'reference_count', count)
++        set_committed_value(node, 'implicit', implicit)
++        return
++    values = node.__dict__
++    values['reference_count'] = count
++    values['implicit'] = implicit
++
++
+ def _open_ones(session: Session) -> list[Overlay]:
+     # One of an earlier transaction can be left over when two interrupts cut a call off.
+     return [m for m in session.info.get(_OVERLAYS, {}).values()
+@@ -878,17 +893,17 @@ class Overlay:
+         """``count`` more direct edges on ``node``; an implicit node without an edge goes. And,
+         or, a new ``implicit`` flag."""
+         i = core.persisted_id(node)
+-        total, flag = node.reference_count + count, node.implicit if implicit is None else implicit
++        was = node.reference_count, node.implicit        # read once: it runs for every direct edge
++        total, flag = was[0] + count, was[1] if implicit is None else implicit
+         if total < 0:
+             raise InvariantViolation('reference_count would go negative')
+         self._changing()
+         if count < 0 and total == 0 and flag:
+             self.kill(node)
+             return
+-        self.node_was.setdefault(i, (node.reference_count, node.implicit))
++        self.node_was.setdefault(i, was)
+         # Not a change the session knows of: it would send it by itself, one row at a time.
+-        set_committed_value(node, 'reference_count', total)
+-        set_committed_value(node, 'implicit', flag)
++        _set_counts(node, total, flag)
+         self.node_now[i] = (total, flag)
+ 
+     def kill(self, node: Node) -> None:
+diff --git a/tests/test_tk403_set_counts.py b/tests/test_tk403_set_counts.py
+new file mode 100644
+index 0000000..66de5d5
+--- /dev/null
++++ b/tests/test_tk403_set_counts.py
+@@ -0,0 +1,70 @@
++"""``overlay._set_counts`` (TK-403) leaves a node as two ``set_committed_value`` calls leave it: it
++stores into the object's ``__dict__`` where that is the same thing, and calls them where it is not.
++It leans on how SQLAlchemy keeps an object's state, so this is asked of the installed version.
++"""
++
++import pytest
++from sqlalchemy import event, inspect
++from sqlalchemy.orm.attributes import set_committed_value
++from sqlmodel import Session, SQLModel, create_engine, select
++
++from zanzibar.graphindex.models import Node
++from zanzibar.graphindex.overlay import _set_counts
++
++
++def _expired(node, session):
++    session.expire(node, ['reference_count', 'implicit'])
++
++
++def _expired_and_read(node, session):
++    session.expire(node, ['reference_count', 'implicit'])
++    _ = node.reference_count
++
++
++def _assigned(node, session):
++    node.reference_count = 5
++    node.implicit = False
++
++
++STATES = {'clean': lambda node, session: None, 'a change of its own': _assigned,
++          'expired': _expired, 'expired and read again': _expired_and_read}
++
++
++def _after(state: str, write):
++    engine = create_engine('sqlite://')
++    SQLModel.metadata.create_all(engine)
++    updates = []
++    event.listen(engine, 'before_cursor_execute',
++                 lambda conn, cursor, text, *a: updates.append(text)
++                 if text.startswith('UPDATE') else None)
++    with Session(engine, autoflush=False) as session:
++        session.add(Node(store_id='s', predicate='...', type='user', name='u', wildcard=''))
++        session.commit()
++        node = session.exec(select(Node)).one()
++        STATES[state](node, session)
++        write(node)
++        seen = inspect(node)
++        out = [node in session.dirty, sorted(seen.committed_state), sorted(seen.expired_attributes)]
++        out += [node.reference_count, node.implicit]
++        session.commit()
++        out += [len(updates)]
++    engine.dispose()
++    return out
++
++
++@pytest.mark.parametrize('state', STATES)
++def test_the_node_is_left_as_set_committed_value_leaves_it(state):
++    """SABOTAGE, RUN 2026-12-31, the ``if`` of ``_set_counts`` made false (the two stores
++    always): 2 failed, 2 passed:
++    a change of its own, ``[True, ['impl...], 7, True, 1] == [True, [], [], 7, True, 0]`` (the
++    assignment is left pending and an UPDATE goes out); expired,
++    ``[False, [], [...], 7, True, 0] == [False, [], [], 7, True, 0]`` (still marked expired, so the
++    next read would take the stored values back)."""
++    def both(node):
++        set_committed_value(node, 'reference_count', 7)
++        set_committed_value(node, 'implicit', True)
++
++    twin = _after(state, both)
++    assert _after(state, lambda node: _set_counts(node, 7, True)) == twin
++    # ``session.dirty`` may still name an object that had a change, and no statement follows
++    assert twin[1:] == [[], [], 7, True, 0], twin

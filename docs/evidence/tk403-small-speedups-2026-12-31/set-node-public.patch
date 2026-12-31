@@ -1,0 +1,25 @@
+--- a/src/zanzibar/graphindex/overlay.py	2026-12-31 12:39:57.000000000 +0000
++++ b/src/zanzibar/graphindex/overlay.py	2026-12-31 17:56:26.574270858 +0000
+@@ -878,17 +878,19 @@
+         """``count`` more direct edges on ``node``; an implicit node without an edge goes. And,
+         or, a new ``implicit`` flag."""
+         i = core.persisted_id(node)
+-        total, flag = node.reference_count + count, node.implicit if implicit is None else implicit
++        was = node.reference_count, node.implicit        # read once: it runs for every direct edge
++        total, flag = was[0] + count, was[1] if implicit is None else implicit
+         if total < 0:
+             raise InvariantViolation('reference_count would go negative')
+         self._changing()
+         if count < 0 and total == 0 and flag:
+             self.kill(node)
+             return
+-        self.node_was.setdefault(i, (node.reference_count, node.implicit))
++        self.node_was.setdefault(i, was)
+         # Not a change the session knows of: it would send it by itself, one row at a time.
+         set_committed_value(node, 'reference_count', total)
+-        set_committed_value(node, 'implicit', flag)
++        if flag is not was[1]:
++            set_committed_value(node, 'implicit', flag)
+         self.node_now[i] = (total, flag)
+ 
+     def kill(self, node: Node) -> None:

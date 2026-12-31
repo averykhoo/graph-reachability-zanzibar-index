@@ -1,0 +1,6 @@
+ops 3312 checks 39744 refused {'AdmissionRejected': 58} tables ['zanzibar_index_entity_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2']
+ops 3312 checks 39744 refused {'AdmissionRejected': 58} tables ['zanzibar_index_entity_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2']
+layout[] SAME 3370 ops
+ops 3312 checks 39744 refused {'AdmissionRejected': 58} tables ['zanzibar_index_entity_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2']
+ops 3312 checks 39744 refused {'AdmissionRejected': 58} tables ['zanzibar_index_entity_v2', 'zanzibar_node_v2', 'zanzibar_reach_family_v2', 'zanzibar_reach_in_v2', 'zanzibar_reach_out_v2', 'zanzibar_reach_where_v2', 'zanzibar_residue_by_subject_v2', 'zanzibar_residue_star_v2', 'zanzibar_residue_v2']
+layout[1] SAME 3370 ops

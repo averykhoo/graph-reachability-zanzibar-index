@@ -1,0 +1,55 @@
+== innermost frame kind
+   81.1%  library python
+    8.9%  sqlalchemy orm/sqlmodel/pydantic
+    5.1%  sqlite execute/fetch
+    2.5%  other sqlalchemy
+    2.4%  stdlib/other
+== innermost library function
+    6.7%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    6.5%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    4.8%  Overlay._add (zanzibar/graphindex/overlay.py)
+    4.4%  InRow.get (zanzibar/graphindex/pairsets.py)
+    3.9%  rows_by_key (zanzibar/graphindex/core.py)
+    3.5%  encode_bits (zanzibar/graphindex/pairsets.py)
+    3.5%  decode_bits (zanzibar/graphindex/pairsets.py)
+    3.1%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    3.1%  SetWrites.send_stored (zanzibar/graphindex/pairwrites.py)
+    3.0%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    3.0%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.7%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.6%  InRow.put (zanzibar/graphindex/pairsets.py)
+    2.6%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    2.2%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    2.0%  persisted_id (zanzibar/graphindex/core.py)
+    1.9%  Overlay._set (zanzibar/graphindex/overlay.py)
+    1.8%  PairSets.apply (zanzibar/graphindex/pairsets.py)
+    1.6%  _counts (zanzibar/graphindex/pairfacts.py)
+    1.6%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    1.4%  _set_planes (zanzibar/graphindex/pairsets.py)
+    1.4%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+== inclusive
+  100.0%  _write (
+   43.7%  _change_edges_from_unreached
+   31.6%  _send_edges
+   31.5%  send_stored
+   25.1%  read_block
+   19.5%  _read (
+   19.5%  _add_direct_edge_unsafe
+   15.3%  _apply_in
+   10.8%  _apply_out
+    9.8%  change_block
+    7.7%  set_node
+    6.7%  _keys_heard
+    5.5%  _select_nodes
+    4.3%  _set (
+    4.0%  set_committed_value
+    3.5%  _map_deltas_to_keys
+    1.9%  _feed
+    1.5%  _decide_piece
+    1.5%  decode_in
+    1.4%  _gc_public_node
+    0.9%  _insert_edges
+    0.6%  encode_in
+    0.4%  send_new
+    0.1%  _keep
+    0.1%  _apply_where

@@ -1,0 +1,53 @@
+== innermost frame kind
+   73.0%  library python
+   14.8%  sqlalchemy orm/sqlmodel/pydantic
+    5.5%  other sqlalchemy
+    4.4%  sqlite execute/fetch
+    2.3%  stdlib/other
+== innermost library function
+    7.6%  Overlay.set_node (zanzibar/graphindex/overlay.py)
+    7.2%  Overlay._select_nodes (zanzibar/graphindex/overlay.py)
+    6.8%  _read (zanzibar/graphindex/blocks.py)
+    5.1%  Pair.__init__ (zanzibar/graphindex/overlay.py)
+    3.5%  persisted_id (zanzibar/graphindex/core.py)
+    3.5%  InRow.get (zanzibar/graphindex/pairsets.py)
+    3.4%  Overlay._add (zanzibar/graphindex/overlay.py)
+    2.9%  rows_by_id (zanzibar/graphindex/core.py)
+    2.3%  encode_bits (zanzibar/graphindex/pairsets.py)
+    2.2%  _write.<locals>.<lambda> (zanzibar/graphindex/blocks.py)
+    2.1%  DeltaProcessor._map_deltas_to_keys (zanzibar/graphindex/processor.py)
+    2.1%  PairSets._apply_in (zanzibar/graphindex/pairsets.py)
+    2.1%  Unheard.chunks (zanzibar/graphindex/unheard.py)
+    2.1%  _pair_rows (zanzibar/graphindex/pairfacts.py)
+    2.0%  SetWrites.send_stored (zanzibar/graphindex/pairwrites.py)
+    1.9%  Overlay.read_block (zanzibar/graphindex/overlay.py)
+    1.9%  InRow.put (zanzibar/graphindex/pairsets.py)
+    1.8%  rows_by_key (zanzibar/graphindex/core.py)
+    1.6%  decode_bits (zanzibar/graphindex/pairsets.py)
+    1.5%  WildcardIndex._write_people.<locals>.<genexpr> (zanzibar/graphindex/wildcard.py)
+    1.3%  PairSets._apply_out (zanzibar/graphindex/pairsets.py)
+    1.3%  _write (zanzibar/graphindex/blocks.py)
+== inclusive
+  100.0%  _write (
+   43.2%  _change_edges_from_unreached
+   33.0%  _read (
+   21.5%  _send_edges
+   21.5%  send_stored
+   15.1%  _select_nodes
+    9.8%  _apply_in
+    8.6%  set_node
+    7.9%  _apply_out
+    6.3%  _keys_heard
+    4.4%  set_committed_value
+    4.1%  read_block
+    3.6%  _map_deltas_to_keys
+    3.4%  _decide_piece
+    3.0%  _set (
+    1.3%  decode_in
+    1.2%  _feed
+    0.8%  _gc_public_node
+    0.7%  _insert_edges
+    0.3%  send_new
+    0.3%  _keep
+    0.2%  encode_in
+    0.1%  _apply_where

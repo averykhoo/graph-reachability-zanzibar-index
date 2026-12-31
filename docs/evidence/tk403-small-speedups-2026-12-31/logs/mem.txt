@@ -1,0 +1,6 @@
+== tk403base
+RUN jira0.2 [a big group gets a project] insert proto=False bound=None spy=False wall=624.68 cpu=623.60 stmts=45116 sql_s=10.39 rss_base=991 extra_mb=386 file_mb=6.1 used_mb=6.1
+RUN jira0.2 [a big group gets a project] delete proto=False bound=None spy=False wall=636.38 cpu=635.67 stmts=58003 sql_s=8.50 rss_base=1277 extra_mb=217 file_mb=6.4 used_mb=6.4
+== c2
+RUN jira0.2 [a big group gets a project] insert proto=False bound=None spy=False wall=463.93 cpu=463.06 stmts=45278 sql_s=8.19 rss_base=990 extra_mb=375 file_mb=6.1 used_mb=6.1
+RUN jira0.2 [a big group gets a project] delete proto=False bound=None spy=False wall=541.46 cpu=540.60 stmts=58160 sql_s=7.40 rss_base=1265 extra_mb=123 file_mb=6.4 used_mb=6.4

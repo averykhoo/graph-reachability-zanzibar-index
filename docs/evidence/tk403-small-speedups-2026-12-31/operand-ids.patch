@@ -1,0 +1,91 @@
+--- a/src/zanzibar/graphindex/overlay.py
++++ b/src/zanzibar/graphindex/overlay.py
+@@ -216,6 +216,7 @@
+         self._order = _NEW
+         # -- nodes --
+         self.cache: dict[NodeKey, Node | None] = {}      # None: there is no such node
++        self.ids: dict[NodeKey, int] = {}                # nodes read by id alone (``find_ids``)
+         self.nodes: dict[int, Node | None] = {}
+         self.names: dict[int, NodeKey | None] = {}
+         self.node_was: dict[int, tuple[int, bool]] = {}  # (reference count, implicit) stored
+@@ -743,6 +744,32 @@
+                 cache.setdefault(k, None)
+         return {k: have for k in keys if (have := cache[k]) is not None}
+ 
++    def find_ids(self, keys: Iterable[NodeKey]) -> dict[NodeKey, int]:
++        """The ids of the live nodes with these keys, for a caller that changes none of them: no
++        node object is made (TK-403). What ``cache`` holds is newer than ``ids``."""
++        keys, cache, ids = list(dict.fromkeys(keys)), self.cache, self.ids
++        miss = [k for k in keys if k not in cache and k not in ids]
++        if miss:
++            self._reading('a node', miss)
++            size = max(core.IDS_PER_STATEMENT // 4, 1)        # four parameters a key
++            columns = (_node.c.id, _node.c.predicate, _node.c.type, _node.c.name,
++                       _node.c.wildcard)
++            for at in range(0, len(miss), size):
++                with self.ours():
++                    found = self.session.execute(select(*columns).where(
++                        _node.c.store_id == self.store_id,
++                        tuple_(*columns[1:]).in_(miss[at:at + size]))).all()
++                for i, *key in found:
++                    if i not in self.dead:
++                        ids[cast(NodeKey, tuple(key))] = i
++                        self.names[i] = cast(NodeKey, tuple(key))
++            for k in miss:
++                if k not in ids:
++                    cache[k] = None
++        return {k: i for k in keys
++                if (i := ids.get(k) if k not in cache else
++                    None if (n := cache[k]) is None else core.persisted_id(n)) is not None}
++
+     def know(self, ids: Iterable[int]) -> None:
+         """Read the keys of these nodes into ``names``, without the node objects."""
+         miss = {i for i in ids if i not in self.names}
+@@ -1231,6 +1258,7 @@
+         if self.torn or self._rows_wait:
+             raise InvariantViolation('rows that were not sent yet cannot be forgotten')
+         self.cache.clear()
++        self.ids.clear()
+         self.nodes.clear()
+         self.names.clear()
+         self.by_s.clear()
+--- a/src/zanzibar/graphindex/blocks.py
++++ b/src/zanzibar/graphindex/blocks.py
+@@ -185,17 +185,18 @@
+         every_name = every_name.union(*(_wanted(o) for o in everyone))
+     star_keys = {(t, p): (p, t, '*', 'any') for t, p in shapes}
+     found = m.find([
+-        *dict.fromkeys(node_key(k) for o in objects.values()
+-                       for k in (o.key, *(k for ops in o.leaves.values() for k in ops.keys))),
++        *(node_key(o.key) for o in objects.values()),
+         *star_keys.values(), *((*s, '') for s in every_name)])
++    # An operand that is not itself decided here is not changed: only its id is used.
++    operand_ids = m.find_ids(node_key(k) for o in objects.values()
++                             for ops in o.leaves.values() for k in ops.keys)
+     recorded_ids: list[int] = []
+     for o in objects.values():
+         for leaf, ops in o.leaves.items():
+             of_leaf = o.ids[leaf] = []
+             for k in ops.keys:
+-                n = found.get(node_key(k))
+-                if n is not None:
+-                    i = persisted_id(n)
++                i = operand_ids.get(node_key(k))
++                if i is not None:
+                     of_leaf.append(i)
+                     (o.derived if (k[0], k[1]) in tainted else o.plain).add(i)
+         n = found.get(node_key(o.key))
+--- a/src/zanzibar/graphindex/processor.py
++++ b/src/zanzibar/graphindex/processor.py
+@@ -371,7 +371,10 @@
+ 
+     def node_id(self, key: Key) -> int | None:
+         """The id of the node of one relation on one object."""
+-        n = self.node((key[1], key[0], key[2], ''))
++        m, k = self.proc._overlay(), (key[1], key[0], key[2], '')
++        if k not in m.cache and (i := m.ids.get(k)) is not None:
++            return i                                        # read by id alone (``find_ids``)
++        n = self.node(k)
+         return None if n is None else persisted_id(n)
+ 
+     @cached_property

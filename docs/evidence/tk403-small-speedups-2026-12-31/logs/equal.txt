@@ -1,0 +1,20 @@
+jira0.05|a big group halves=1
+reach_in rows 1370684 closure pairs 229045154 EQUAL []
+jira0.05|a big group halves=2
+reach_in rows 1370684 closure pairs 224273629 EQUAL []
+confluence0.05-r0.05|a big group halves=1
+reach_in rows 444304 closure pairs 10469235 EQUAL []
+confluence0.05-r0.05|a big group halves=2
+reach_in rows 444142 closure pairs 9883385 EQUAL []
+confluence0.05-r0.05|a page is halves=1
+reach_in rows 443226 closure pairs 9743525 EQUAL []
+confluence0.05-r0.05|a page is halves=2
+reach_in rows 444142 closure pairs 9883385 EQUAL []
+jira0.05|one person joins halves=1
+reach_in rows 1370684 closure pairs 224276301 EQUAL []
+jira0.05|one person joins halves=2
+reach_in rows 1370684 closure pairs 224273629 EQUAL []
+PLANT counts
+PLANTED: one reference_count one too high
+RUN jira0.01 [a big group gets a project] insert proto=False bound=None spy=False wall=25.68 cpu=25.66 stmts=2386 sql_s=0.27 rss_base=121 extra_mb=317 file_mb=0.5 used_mb=0.5
+reach_in rows 245827 closure pairs 48660770 DIFF [('node', 209243, 209243, [(65818, 'bm', '...', 'user', 'u449', '', 1, 33894)], [(65818, 'bm', '...', 'user', 'u449', '', 1, 33895)])]
