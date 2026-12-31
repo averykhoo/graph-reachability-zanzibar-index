@@ -179,6 +179,23 @@ def families_of(session: Session, store_id: str, ids: BitMap
     return {k: v & ids for k, v in found.items()}
 
 
+def of_family(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
+              ) -> BitMap:
+    """Those of ``ids`` that are concrete ``(type_, predicate)`` nodes: ``families_of`` for one
+    family, reading no other."""
+    out_bits = pairsets.LAYOUT.out_bits
+    chunks = sorted({i >> out_bits for i in ids})
+    found = BitMap()
+    query = text(f'select chunk, body from {_tables()[2]} where store_id = :store and '
+                 'chunk in :chunks and type = :t and predicate = :p'
+                 ).bindparams(bindparam('chunks', expanding=True))
+    for i in range(0, len(chunks), IDS_PER_STATEMENT):
+        for chunk, body in session.execute(query, dict(
+                store=store_id, t=type_, p=predicate, chunks=chunks[i:i + IDS_PER_STATEMENT])):
+            _add_bits(found, chunk, body)
+    return found & ids
+
+
 # --------------------------------------------------------------------------- #
 # "What can X see" and "who can see Y" of one shape
 # --------------------------------------------------------------------------- #
@@ -499,6 +516,24 @@ def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate
         "predicate = :p and type = :t and wildcard = '' limit :n) as x"),
         dict(store=store_id, t=type_, p=predicate, n=3 * len(ids) + 1)
         ).scalar_one() <= 3 * len(ids)
+
+
+def ids_of_names(session: Session, store_id: str, names: set[str], type_: str, predicate: str
+                 ) -> tuple[list[int], set[str]]:
+    """The ids of the concrete ``(type_, predicate)`` nodes with these names, and the names
+    that have no such node: ``names_of`` the other way. Not a statement on pairs."""
+    query = text(f'select id, name from {_NODE_TABLE} where store_id = :store and '
+                 "predicate = :p and type = :t and wildcard = '' and name in :names"
+                 ).bindparams(bindparam('names', expanding=True))
+    ids, left = [], set(names)
+    wanted = sorted(names)
+    for at in range(0, len(wanted), IDS_PER_STATEMENT):
+        for i, name in session.execute(query, dict(
+                store=store_id, t=type_, p=predicate,
+                names=wanted[at:at + IDS_PER_STATEMENT])):
+            ids.append(i)
+            left.discard(name)
+    return ids, left
 
 
 def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str

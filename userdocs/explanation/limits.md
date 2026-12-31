@@ -206,9 +206,11 @@ another relation or object it belongs to. One example is a group type with `any:
 `member: [user, group#member] but not banned` there is no such answer.) For such a userset shape, and only for the
 relations it can change:
 
-- {py:meth}`zanzibar.Store.lookup` for that userset runs one `check` per object of those
-  relations' types that the index holds. That grows with the size of the store and is slow;
-  filter by `object_type` / `relation`, or run it in the background.
+- {py:meth}`zanzibar.Store.lookup` for that userset works each of those relations out as a
+  whole, from what the userset is granted, instead of reading a stored answer. The time follows
+  the answer and what the group reaches, not the number of objects in the store. Where such a
+  relation is recursive through stored data it takes one round per level, so very deep data is
+  slower than in proportion. Inside a write call it still runs one `check` per object.
 - {py:meth}`zanzibar.Store.lookup_reverse` on such a relation runs one `check` per userset of
   that shape that what the object's relation reads is reached by: its grants, its parents and
   the groups inside those. That follows the object, not the size of the store, except where a

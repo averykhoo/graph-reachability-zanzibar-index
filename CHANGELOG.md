@@ -88,6 +88,13 @@ The next version, and a breaking one.
   sends far fewer statements to the graph index: what depends on the changed objects is read for
   many of them at once.
 
+- `lookup`, filtered lookups and `lookup_bitmap` for a userset subject such as
+  `organization:o#member` no longer run one `check` for every object of the relations where a
+  group being a member of itself can change the answer. They work each such relation out as a
+  set, so the time follows the answer, not the number of objects in the store. A recursive
+  relation listed this way is followed level by level, not by recursion (the userset's own
+  object is still checked as before).
+
 ### Upgrading
 
 1. Stop the writers, then upgrade every process. An old and a new process must not serve the same

@@ -1,0 +1,262 @@
+"""``lookup`` of a group as the subject works out each moved relation as a SET
+(``graphindex/selfsets.py``), not one ``check`` per object. The dangerous side is a wrong
+ALLOW: an object listed that ``check`` refuses; every answer here is compared with the oracle,
+in both lookup directions and ``check``.
+
+Row: TK-384. Evidence: docs/evidence/tk384-organization-lookup-2026-12-31/README.md. Sabotage
+runs are in the docstrings. With ``ZANZIBAR_TEST_DSN`` set the store worlds live on that server.
+"""
+from __future__ import annotations
+
+import random
+from collections import Counter
+
+import pytest
+from sqlmodel import Session
+
+import tests.test_tk356_group_reads as g
+import tests.test_tk369_pair_reads as t369
+from tests.dbengine import shared_engine
+from zanzibar.graphindex.selfsets import SelfSets
+from zanzibar.graphindex.wildcard import WildcardIndex
+
+pytestmark = pytest.mark.filterwarnings('ignore')
+
+T = g.T
+
+
+@pytest.fixture
+def engine(tmp_path):
+    e = shared_engine(tmp_path, 'tk384.db')
+    yield e
+    e.dispose()
+
+
+@pytest.fixture
+def taken(monkeypatch):
+    """What the sets did: plan node kinds, recursive components and stored ``T:*`` parents."""
+    seen: Counter = Counter()
+
+    def noted(name, label):
+        real = getattr(SelfSets, name)
+
+        def f(self, *a):
+            seen.update(label(*a))
+            return real(self, *a)
+        monkeypatch.setattr(SelfSets, name, f)
+    noted('_node', lambda t, node: [type(node).__name__])
+    noted('_solve', lambda members: ['solve'])
+    noted('_children', lambda keys, t, rel: ['star parent'] * any(k[2] == '*' for k in keys))
+    return seen
+
+
+def _ask(engine, text, tuples, subject=('member', 'org', '1')):
+    """Every userset subject of the world, every read, against the oracle; the answers of
+    ``lookup`` for ``org:1#member`` as ``(type, name, relation)``."""
+    with Session(engine) as s:
+        w = t369.World(s, (text, frozenset(), tuples))
+        assert sorted(w.stored) == sorted(tuples)
+        seen: Counter = Counter()
+        g._compare_reads(w, w.sets, g._usersets(w), seen)
+        assert seen['check allow'] and seen['check deny'], seen
+        res = w.sets.lookup(*subject)
+        return g._keys(w.sets, res.node_ids, res.implicit_keys)
+
+
+# --------------------------------------------------------------------------- #
+# Each leaf of a plan, over more than one object
+# --------------------------------------------------------------------------- #
+
+_ORG = g._type('org', member='[user]', can_use='member', banned='[user]',
+               ok='can_use but not banned')
+
+#: name -> (schema, tuples, listed for org:1#member, not listed). ``org:1#member`` is in
+#: ``org:1#can_use`` only by being a member of itself, so every one of these moves.
+CASES = {
+    # ``from``: the children of the spaces the group can manage, one of them excluded
+    'children-of-a-set': (
+        g._text(_ORG,
+                g._type('space', org='[org]', admin='[org#member]',
+                        manage='admin and can_use from org'),
+                g._type('page', space='[space]', banned='[user]', locked='[space]',
+                        edit='manage from space but not banned')),
+        [T('...', 'org', '1', 'org', 'space', 's1'), T('...', 'org', '1', 'org', 'space', 's2'),
+         T('member', 'org', '1', 'admin', 'space', 's1'),
+         T('...', 'space', 's1', 'space', 'page', 'p1'),
+         T('...', 'space', 's1', 'space', 'page', 'p2'),
+         T('...', 'space', 's2', 'space', 'page', 'p3'),
+         T('...', 'user', 'u', 'banned', 'page', 'p1')],
+        {('page', 'p1', 'edit'), ('page', 'p2', 'edit'), ('space', 's1', 'manage')},
+        {('page', 'p3', 'edit'), ('space', 's2', 'manage')}),
+    # a granted userset whose own membership is derived
+    'userset-grant': (
+        g._text(_ORG, g._type('doc', blocked='[org#member]', view='[org#ok]',
+                              other='[org#ok] but not blocked')),
+        [T('ok', 'org', '1', 'view', 'doc', '1'), T('ok', 'org', '2', 'view', 'doc', '2'),
+         T('ok', 'org', '1', 'view', 'doc', '3'), T('ok', 'org', '1', 'other', 'doc', '1'),
+         T('member', 'org', '1', 'blocked', 'doc', '1'),
+         T('...', 'user', 'u', 'member', 'org', '2')],
+        {('doc', '1', 'view'), ('doc', '3', 'view')},
+        {('doc', '2', 'view'), ('doc', '1', 'other')}),
+    # a stored ``team:*`` parent beside a parent type whose target is derived (a star on that
+    # type is refused): any instance that holds the target serves
+    'star-parent': (
+        g._text(_ORG, g._type('team', ok='[user, org#can_use]'),
+                g._type('doc', src='[org, team:*]', banned='[user]',
+                        view='ok from src but not banned')),
+        [T('...', 'team', '*', 'src', 'doc', '1'), T('...', 'org', '1', 'src', 'doc', '2'),
+         T('...', 'org', '2', 'src', 'doc', '3'), T('can_use', 'org', '1', 'ok', 'team', 't'),
+         T('...', 'user', 'u', 'member', 'org', '1')],
+        {('doc', '1', 'view'), ('doc', '2', 'view')}, {('doc', '3', 'view')}),
+    # an ordinary target beside a derived one: ``team:t`` holds its own ``ok`` only by being
+    # a member of itself
+    'own-object-of-an-ordinary-target': (
+        g._text(_ORG, g._type('team', member='[user]', ok='member'),
+                g._type('doc', src='[org, team]', banned='[user]',
+                        view='ok from src but not banned')),
+        [T('...', 'team', '1', 'src', 'doc', '1'), T('...', 'team', '2', 'src', 'doc', '2'),
+         T('...', 'user', 'u', 'member', 'team', '1'), T('...', 'user', 'u', 'member', 'team', '2'),
+         T('...', 'user', 'u', 'member', 'org', '1')],
+        {('doc', '1', 'view')}, {('doc', '2', 'view')}),
+    # stored for the group, refused with the rule: it is excluded as a member of ``org:2``
+    'stored-but-refused': (
+        g._text(g._type('org', member='[user, org#any]', any='member'),
+                g._type('doc', blocked='[org#member]',
+                        view='[org#member] but not blocked')),
+        [T('any', 'org', '1', 'member', 'org', '2'), T('member', 'org', '2', 'blocked', 'doc', '1'),
+         T('member', 'org', '1', 'view', 'doc', '1'), T('member', 'org', '1', 'view', 'doc', '2')],
+        {('doc', '2', 'view')}, {('doc', '1', 'view')}),
+    # ``from`` itself, repeatedly, round a data cycle and down a chain
+    'recursive': (
+        g._text(_ORG, g._type('folder', parent='[folder]', banned='[user]',
+                              admin='[org#can_use]',
+                              view='(admin or view from parent) but not banned')),
+        [T('can_use', 'org', '1', 'admin', 'folder', 'a'),
+         T('...', 'folder', 'a', 'parent', 'folder', 'b'),
+         T('...', 'folder', 'b', 'parent', 'folder', 'c'),
+         T('...', 'folder', 'c', 'parent', 'folder', 'd'),
+         T('...', 'folder', 'd', 'parent', 'folder', 'b'),
+         T('...', 'folder', 'x', 'parent', 'folder', 'y'),
+         T('...', 'user', 'u', 'member', 'org', '1')],
+        {('folder', n, 'view') for n in 'abcd'}, {('folder', 'x', 'view'), ('folder', 'y', 'view')}),
+    # the subject's own object read from another one: ``org:1`` is the parent of itself and
+    # of ``org:2``
+    'own-object-as-parent': (
+        g._text(g._type('org', member='[user]', can_use='member', up='[org]',
+                        banned='[user]', ok='can_use but not banned',
+                        below='ok from up but not banned')),
+        [T('...', 'org', '1', 'up', 'org', '1'), T('...', 'org', '1', 'up', 'org', '2'),
+         T('...', 'user', 'u', 'member', 'org', '1'),
+         T('...', 'user', 'u', 'member', 'org', '2')],
+        {('org', '1', 'ok'), ('org', '1', 'below'), ('org', '2', 'below')},
+        {('org', '2', 'ok')}),
+}
+
+
+@pytest.mark.parametrize('case', sorted(CASES))
+def test_each_leaf_over_many_objects(engine, taken, case):
+    """Sabotage (2026-12-31), one at a time on SQLite, then restored; the first line of each
+    ``AssertionError``:
+
+    * no ``T:*`` arm for a ``from`` -- ``star-parent`` alone:
+      ``('lookup', ('can_use', 'org', '1'), ('view', 'doc', '1'), True)``
+    * the own object not decided by ``check`` -- ``own-object-as-parent`` among 6:
+      ``('lookup', ('can_use', 'org', '1'), ('below', 'org', '2'), True)``
+    * a recursive component solved in one round -- ``recursive`` among 5:
+      ``('lookup', ('admin', 'folder', 'a'), ('view', 'folder', 'b'), True)``
+    * ``but not`` ignored -- ``stored-but-refused`` and ``userset-grant``:
+      ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), False)``
+    * ``and`` takes its first side only -- random worlds 0, 2, 3:
+      ``('lookup', ('r1', 'a', '1'), ('r2', 'b', '1'), False)``
+    * a set of an ordinary relation lacks the subject's own object --
+      ``own-object-of-an-ordinary-target`` alone:
+      ``('lookup', ('member', 'team', '1'), ('view', 'doc', '1'), True)``
+    * the seed nodes not read (``wildcard.py::_self_nodes``) -- 6, ``children-of-a-set``:
+      ``('lookup', ('member', 'org', '1'), ('edit', 'page', 'p1'), True)``
+    * every relation read as stored -- all 12 of the module, the same line first
+    * the stored answers of a moved relation kept beside its set -- ``stored-but-refused``
+      alone: ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), False)``"""
+    text, tuples, listed, absent = CASES[case]
+    subject = ('member', 'team' if case == 'own-object-of-an-ordinary-target' else 'org', '1')
+    got = _ask(engine, text, tuples, subject)
+    assert listed <= got and not (absent & got), sorted(got)
+    assert taken, 'no set was worked out'
+    want = {'children-of-a-set': 'PDerivedTTU', 'userset-grant': 'PDerivedUserset',
+            'star-parent': 'star parent', 'recursive': 'solve',
+            'own-object-of-an-ordinary-target': 'PDerivedTTU', 'stored-but-refused': 'PExclusion',
+            'own-object-as-parent': 'PDerivedTTU'}[case]
+    assert taken[want], taken
+
+
+# --------------------------------------------------------------------------- #
+# Random worlds: three names, more tuples, recursion through data
+# --------------------------------------------------------------------------- #
+
+def _worlds(seed: int):
+    r = random.Random(1000 + seed)
+    while True:
+        text = g._random_schema(r)
+        ast = g._parse(text)
+        if ast is None or not g._derived(ast) or len(ast) > 11:
+            continue
+        slots = g._slots(ast)
+        yield text, frozenset(), sorted({g._random_tuple(r, slots, ['1', '2', '3'])
+                                         for _ in range(r.choice([8, 16, 24]))})
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_random_worlds_match_the_oracle(engine, taken, seed):
+    """Sabotage (2026-12-31): see ``test_each_leaf_over_many_objects``."""
+    seen: Counter = Counter()
+    worlds = _worlds(seed)
+    with Session(engine) as s:
+        n = 0
+        while seen['worlds'] < 8:
+            drawn = next(worlds)
+            n += 1
+            try:
+                w = t369.World(s, drawn, src=f'src{n}', sets=f'sets{n}')
+            except ValueError:             # a schema the graph index does not take
+                s.rollback()
+                continue
+            if not w.stored:
+                continue
+            seen['worlds'] += 1
+            g._compare_reads(w, w.sets, g._usersets(w), seen)
+    assert seen['check allow'] >= 100 and seen['check deny'] >= 1000, seen
+    for kind in ('PDerivedTTU', 'PDerivedUserset', 'PClosureLeaf', 'PDerivedComputed', 'solve'):
+        assert taken[kind], (kind, taken)
+
+
+# --------------------------------------------------------------------------- #
+# The cost
+# --------------------------------------------------------------------------- #
+
+def test_a_group_lookup_asks_no_check_per_object(engine, monkeypatch):
+    """The checks and statements of a ``lookup`` are the same over 3 pages and over 60.
+
+    Sabotage (2026-12-31): a moved relation listed by one ``check`` per object again --
+    ``assert (8, 35) == (65, 377)`` (checks, statements at 3 and at 60 pages), and every other
+    test of the module red with ``no set was worked out``."""
+    text = CASES['children-of-a-set'][0]
+    cost = {}
+    with Session(engine) as s:
+        for n in (3, 60):
+            tuples = [T('...', 'org', '1', 'org', 'space', 's'),
+                      T('member', 'org', '1', 'admin', 'space', 's'),
+                      *(T('...', 'space', 's', 'space', 'page', f'p{i}') for i in range(n))]
+            w = t369.World(s, (text, frozenset(), sorted(tuples)), src=f'src{n}', sets=f'sets{n}')
+            s.commit()
+            asked, real = [], WildcardIndex.check
+
+            def noted(self, *a, _asked=asked, _real=real):
+                _asked.append(a)
+                return _real(self, *a)
+            with monkeypatch.context() as patch:
+                patch.setattr(WildcardIndex, 'check', noted)
+                got, statements = g._statements(
+                    engine, lambda side=w.sets: side.lookup('member', 'org', '1'))
+            names = g._keys(w.sets, got.node_ids, got.implicit_keys)
+            assert sum(rel == 'edit' for _t, _n, rel in names) == n, sorted(names)
+            cost[n] = (len(asked), statements)
+    assert cost[3] == cost[60], cost

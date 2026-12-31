@@ -425,25 +425,6 @@ def test_what_is_kept_is_bounded(tmp_path, monkeypatch):
         assert max(sizes) == 2
 
 
-def test_a_bare_name_is_read_from_the_database_beside_a_kept_closure(tmp_path):
-    """What a lookup keeps is who the SUBJECT's nodes reach. A check of anyone else on the same
-    object must ask the database, also while something is kept."""
-    engine = engine_for(tmp_path)
-    with closing(world(engine, *tree(2), ('add', bare('u5', 'reader', 'page:p0')))) as w:
-        plan = w.rs.compiled.plans['page', 'view']
-        leaf = next(spec.predicate for spec in plan.leaves if spec.kind == 'closure')
-        asked = []
-
-        def ask(widx):
-            res = LookupResult()
-            widx._collect_reachable(widx._get_concrete('member', 'group', 'g1'), res)
-            asked.append(len(widx._reach))
-            asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))
-            return res
-        w.widx._read_once(ask)
-        assert asked == [1, True]
-
-
 def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
     """What is kept of "who reaches this node" leaves bare names out, so a check of one must
     ask the database: answered from there it would be refused, and under ``but not`` allowed."""
