@@ -4,12 +4,14 @@ id: TK-404
 title: 'Graph index: the change log (outbox) is off by default, the cascade hears from memory'
 brief: Only after TK-403, which is checked against the log rows
 pri: LATER
-state: open
+state: closed
 deps: []
 source: session 2026-12-26a
 created: 2026-12-29
 moved: 2026-12-26a
 updated: 2026-12-26a
+status: deprecated
+closed: 2026-12-26a
 ---
 
 Graph index: the change log (outbox) becomes a setting, off by default (owner, 2026-12-29, see the decision record of that day).
@@ -42,3 +44,5 @@ After TK-403, which is built and checked with the log on. The cascade of derived
   Tests to go: test_tk79_changes_replica.py except the subject-GC case (rewrite it, it is the only fixture of the third late-GC site), 4 of 5 in test_graphindex.py::TestReportedChanges, the order test of test_tk370_pair_writes.py; test_changes_stream.py::test_the_changes_of_a_write_are_its_flips compares as a set.
 - 2026-12-26a (claude-code/cloud): Test cleanup is being built on branch wt/tk404end.
 - 2026-12-26a (claude-code/cloud): Last part LANDED: 13 tests and the docs that only served a follower of the log are gone (194cc52), one of them rewritten as tests/test_tk79_subject_gc_strip_arm.py because no other test covers that site. overlay.PAIRS_IN_MEMORY is 200,000 (7cdb460): measured in docs/evidence/tk404-step-5-2026-12-31/README.md section 3, 8 to 31 percent faster on wide writes for up to 0.3 GB more; not measured at full size. An independent verifier broke the reporting of changes in 20 ways, each still turns a test red; states equal at bounds 5,000, 50,000 and 200,000. It also found that the 0.1.4 release notes had been changed; restored in 8d2e4f7. The order of the changes of one history is no longer pinned.
+- 2026-12-26a (claude-code/cloud): closed: The change log is removed (DEC-50), its tests and docs too; the cascade works from changes in memory.
+  residual risk: RISK-50

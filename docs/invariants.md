@@ -349,3 +349,10 @@ code changes. Ids are `RISK-n`, never reused.
 - **why not eliminated:** reports are recorded only at the full tier
 - **control:** individual: set the tier when the session is opened, before any write
 - **from:** TK-340, session 2026-12-26a
+
+## RISK-50: A change that no code path reports to the cascade leaves a permission allowed that was revoked, and there is no stored log to find it from later
+
+- **affects:** graph index, and / but not relations
+- **why not eliminated:** changes live in memory only
+- **control:** reduce: check_changes_reported in paranoia mode, tests/test_tk79_subject_gc_strip_arm.py, test_cascade_quiesce_gc.py, test_i14_crossing_middles.py, the oracle comparisons
+- **from:** TK-404, session 2026-12-26a
