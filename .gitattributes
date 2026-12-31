@@ -23,3 +23,7 @@ docs/criteria.md    text eol=lf
 
 # context-engine: two branches' op lines merge line by line (FRAMEWORK §5.5 rule 4)
 docs/ledger/ops.jsonl merge=union
+
+# Compressed evidence is binary. Under the ``text`` rule above git dropped every CR before an LF, which damages
+# a gzip file for good (TK-334; tests/test_tk334_evidence_binary.py). Keep this below that rule.
+*.gz binary
