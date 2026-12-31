@@ -453,6 +453,9 @@ def main(argv: list | None = None) -> int:
     p.add_argument('records', type=Path)
     p.add_argument('--out', type=Path, help='one JSON line per wrong or unrefereed answer, and one per run')
     a = p.parse_args(argv)
+    if not a.records.is_file():         # exit 1 would say that an answer is wrong (TK-334)
+        print(f'GAP: there is no record file {a.records}')
+        return 2
     worlds, totals, lines = Worlds(), Counter(), []
     holes = 0                           # what should have been there to judge and was not
     timed = 0                           # kinds and stages that a time limit ended

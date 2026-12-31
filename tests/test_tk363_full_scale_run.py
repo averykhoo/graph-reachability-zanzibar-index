@@ -498,10 +498,12 @@ def test_stopped_in_the_second_cell_of_three_it_goes_on_with_three_whole_columns
     assert not [r for r in run.records() if r['run'] == second and r['phase'] == 'done']
     assert [r['phase'] for r in run.records() if r['run'] == second][-1] == 'interrupted'
     rc, said = run.go('--list')
-    assert rc == 0 and [x.split('] ')[1].split()[0] for x in said.splitlines() if x.startswith('[cell ')] == ['finished', 'started', 'new'], said
+    assert rc == 1 and [x.split('] ')[1].split()[0] for x in said.splitlines() if x.startswith('[cell ')] == ['finished', 'started', 'new'], said
     rc, said = run.go()
     assert rc == 0 and 'one] skipped' in said and 'two] again' in said and 'three] starts' in said, said
     _three_whole_columns(run)
+    rc, said = run.go('--list')
+    assert rc == 0, said
     rc, said = run.go()
     assert rc == 0 and said.count('skipped') == 3 and 'starts' not in said, said
     assert all(r['knobs'] == {'ZANZIBAR_MAX_CLOSURE_FANOUT': '0'} for r in run.records() if r['phase'] == 'start')
@@ -1138,3 +1140,65 @@ def test_the_runner_kills_a_stopped_cell_that_does_not_end_and_removes_what_it_l
     said = capsys.readouterr().out
     assert rc == 130 and -9 in codes and time.monotonic() - t0 < 40 and 'did not end within 1 s of SIGTERM: killed' in said, said
     assert (tmp_path / 'db' / 'full-hung').exists() is kept, said
+
+
+@pytest.mark.parametrize('code, gone', [(-9, True), (0, False)])
+def test_what_a_cell_that_a_signal_ended_left_is_removed_at_once(code, gone, tmp_path, monkeypatch):
+    """TK-334: a cell that a signal ended (the kernel, out of memory) left its database for the cells after it to
+    make room around. SABOTAGE, seen red: only a cell the runner killed is cleaned after: ``assert [] == [True]``."""
+    removed: list = []
+    monkeypatch.setattr(runner, 'busy', lambda *a: None)
+    monkeypatch.setattr(runner, 'room', lambda *a: None)
+    monkeypatch.setattr(runner.Runner, 'cell', lambda self, argv: code)
+    monkeypatch.setattr(runner, 'remove_left', lambda a, ended_too=False: removed.append(ended_too) or [])
+    run = types.SimpleNamespace(out=tmp_path / 'o', dbdir=tmp_path / 'db', seed_cache=tmp_path / 's', scale=None, again=False, keep_db=False, list=False)
+    runner.Runner(run, CELLS[:1], []).go()
+    assert removed == ([True] if gone else [])
+
+
+def test_the_list_of_cells_that_ended_with_a_failed_check_is_not_all_done(tmp_path, monkeypatch):
+    """TK-334. SABOTAGE, seen red: ``--list`` returns 0 whatever it lists: ``assert 0 == 1``."""
+    run = types.SimpleNamespace(out=tmp_path / 'o', dbdir=tmp_path / 'db', seed_cache=tmp_path / 's', scale=None, again=False, keep_db=False, list=True)
+    for why, rc in (('already finished', 0), ('run 1 ended with a failed check', 1)):
+        monkeypatch.setattr(runner, 'status', lambda a, why=why: ('finished', why))
+        assert runner.Runner(run, CELLS[:2], []).go() == rc
+
+
+def test_a_record_file_that_is_not_there_is_neither_a_wrong_answer_nor_a_good_report(tmp_path, monkeypatch, capsys):
+    """TK-334. SABOTAGES, seen red: the referee reads on (``FileNotFoundError``); the report prints an empty page
+    (``DID NOT RAISE SystemExit``)."""
+    from benchmarks import oracle_referee
+    assert oracle_referee.main([str(tmp_path / 'none.jsonl')]) == 2
+    monkeypatch.setattr(sys, 'argv', ['bench', '--mode', 'report-full', '--out', str(tmp_path / 'none.jsonl')])
+    with pytest.raises(SystemExit) as stop:
+        fs.base.main()
+    assert stop.value.code == 2 and 'there is no record file' in capsys.readouterr().err
+
+
+@pytest.mark.parametrize('mb, pages', [(None, -2000), (64, -65536)])
+def test_the_page_cache_option_reaches_every_connection_of_a_cell(mb, pages, tmp_path):
+    """TK-334. SABOTAGE, seen red: the pragma is not sent: ``assert -2000 == -65536``."""
+    a = runner.parsed(['--mode', 'full', '--out', str(tmp_path / 'r'), *([] if mb is None else ['--sqlite-cache-mb', str(mb)])])
+    target = fs.base.make_target(a, tmp_path)
+    target.path = tmp_path / 'x.sqlite'
+    with target.engine().connect() as c:
+        assert c.execute(text('pragma cache_size')).scalar_one() == pages
+    said = fs.cache_text([dict(options=vars(a))])
+    assert said == '' if mb is None else '64 MB' in said
+
+
+def test_a_stage_of_a_cell_runs_with_the_page_cache_that_was_asked(run):
+    """TK-334: the build stage's own connection says which cache it had. SABOTAGE, seen red: ``Stage`` does not hand
+    ``--sqlite-cache-mb`` to its target: ``assert [-2000] == [-65536]``."""
+    rc, said = run.go('--only', 'one', extra=['--db', 'sqlite', '--sqlite-cache-mb', '64'])
+    assert rc == 0, said
+    assert [r['settings']['cache_size'] for r in run.records() if r['phase'] == 'build'] == [-65536]
+
+
+def test_the_summary_says_that_a_wide_writes_memory_is_of_its_timed_call():
+    """TK-334. SABOTAGE, seen red: the summary names the call only: ``assert 'taken from the timed call' in``
+    ``'... 100 + 5 (insert)'``."""
+    rec = dict(phase='mem', op='insert: a big group gets a project', kind='a big group gets a project', tuples=1, first=False,
+               call='insert', why_not=None, cut=None, base_mb=100.0, extra_mb=5.0, size=None, server=None, from_timed_call=True)
+    row = next(x for x in fs.summary_table({('graph', 'sqlite'): [rec]}, 'sqlite') if x.startswith('| add ONE tuple, expensive'))
+    assert '100 + 5 (insert, taken from the timed call)' in row
