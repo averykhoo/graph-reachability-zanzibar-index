@@ -66,9 +66,9 @@ sabotage: `tests/test_cascade_fixpoint_tier.py`. Design:
 [`../tk82-cascade-fixpoint-tier-2026-09-19.md`](../tk82-cascade-fixpoint-tier-2026-09-19.md).
 
 **What `check_invariants` actually runs** (the function body is the authority): node
-encoding, then **I1, I2**, then via `_check_derived_invariants` **I3, I13, I4, I5, I6, I7**
-(the schema-dependent ones, gated on `schema_info` being supplied), and **I14**. Where a doc
-and the code disagree, the code wins.
+encoding, **I1, I2, I13** and the edge-variant part of **I3** always; the rest of **I3**, **I14**, and
+via `_check_derived_invariants` **I4, I5, I6, I7** only when `schema_info` is supplied. Where a
+doc and the code disagree, the code wins.
 
 The full invariant vocabulary, and where each is actually checked:
 
@@ -76,7 +76,7 @@ The full invariant vocabulary, and where each is actually checked:
 |---|---|---|
 | I1 | count algebra (`indirect >= direct > 0`-family) | `check_invariants`, per commit |
 | I2 | direct-edge acyclicity | `check_invariants`, per commit |
-| I3 | bridge hygiene | `check_invariants` (needs `schema_info`) |
+| I3 | bridge hygiene | `check_invariants` (completeness needs `schema_info`) |
 | I4 | namespace classification (leaf-style predicates must be declared leaf families) | `check_invariants` (needs `schema_info`) |
 | I5 | derived-flag exclusivity | `check_invariants` (needs `schema_info`) |
 | I6 | residue placement (stars ⊆ declared shapes; neg concrete + star-covered + disjoint from edge holders; upos userset-shaped + uncovered + edge-free + disjoint from neg; no empty rows; no dead node ids) | `check_invariants` (needs `schema_info`) |
@@ -85,7 +85,8 @@ The full invariant vocabulary, and where each is actually checked:
 | I9 | fixpoint audit (a second reconcile changes nothing) | `DeltaProcessor.audit_fixpoint`, run per-op by the matrix/parity graph backends — **not** by `check_invariants` |
 | I11 | read purity | test-level assertions, not per commit |
 | I12 | rejection cleanliness (row-multiset snapshots) | test-level, per op in the matrix/ParityEngine |
-| I13 | refcount = direct-edge degree | `check_invariants` (needs `schema_info`) |
+| I13 | refcount = direct-edge degree | `check_invariants`, per commit |
+| I14 | crossing-middle completeness | `check_invariants` (needs `schema_info`) |
 
 Costs ~2x suite time.
 

@@ -13,6 +13,8 @@ SABOTAGES (SQLite), each seen red:
 * a savepoint's rollback or ``close`` keeping its reports: 5 failed, ``it was last reported
   added=False, which is not what is stored``;
 * a release taken for a rollback: ``savepoint released``, ``row was present=False``;
+* a savepoint called released before its commit went through (``before_commit``): ``cascade
+  inside, rolled back``;
 * a savepoint's rollback forgetting all directions: ``the_last_report_still_counts``;
 * no ``note_built``: ``a_build_passes_the_full_tier[incremental]``, ``row was present=False``;
 * directions kept over a build in one step: ``a rebuild over a write made by hand``;
@@ -22,6 +24,7 @@ SABOTAGES (SQLite), each seen red:
 from __future__ import annotations
 
 import pytest
+from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session
 
 from tests.dbengine import shared_engine
@@ -172,6 +175,13 @@ def test_an_honest_transaction_passes_the_full_tier(engine, how):
             savepoint = session.begin_nested()
             widx.add_tuple(*_OTHER)
             proc.run_cascade()
+            savepoint.rollback()
+            savepoint = session.begin_nested()          # and one whose own commit fails
+            widx.add_tuple(*_OTHER)
+            proc.run_cascade()
+            session.add(IndexStore(id='s'))
+            with pytest.raises(IntegrityError):
+                savepoint.commit()
             savepoint.rollback()
         elif how == 'two cascades':
             proc.run_cascade()

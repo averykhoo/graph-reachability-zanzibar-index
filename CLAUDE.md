@@ -226,9 +226,9 @@ Module map and pointers: `docs/architecture/overview.md`.
   deleted, `docs/architecture/index-history.md`);
   `WildcardIndex` (wildcard.py) adds materialized `*` bridges and the derived-relation read
   path (edge probe + residue). **Boolean operators are derived predicates**: `processor.py`
-  (the delta processor: reconcile + per-stratum cascade over the transaction's changes), `outbox.py`
-  (`DeltaOutbox`; write paths return None, deltas are rows), `invariants.py` (I1–I14
-  checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (the pair sets,
+  (the delta processor: reconcile + per-stratum cascade over the transaction's changes), `unheard.py`
+  (those changes, held in memory until the cascade has used them; there is no change log,
+  DEC-50), `invariants.py` (the invariant checker, paranoia mode, §8.3 delta-scoped verifier), `models.py` (the pair sets,
   `Residue`). Offline bulk bootstrap for `build_index`: `closure_stream.py` + `bulk_build.py`.
 - **`src/zanzibar/setengine/`** — the set engine. Stores only raw tuples (`RelationTuple`),
   builds no closure, computes memberships on the fly with bitmap algebra, and **supports
@@ -354,8 +354,6 @@ Module map and pointers: `docs/architecture/overview.md`.
     `PathCountExceeded`, never suspended (`TK111`). On async that stalls the index, and a
     stalled index is not SERVED: untokened reads fall back to the set engine (`check`) or
     refuse with `IndexStalled` (lookups) — an availability loss, not a stale ALLOW.
-  * `zanzibar.graphindex.outbox.prune_outbox` — manual retention, never auto-called; it keeps
-    the head row so SQLite cannot recycle outbox ids under a held cursor.
   * `SetEngine.log_governed` — set by `TupleSource`, or latched when the id has a
     `SchemaRecord` (`TK140`); a direct write on a logged store raises
     `UnloggedWriteRefused` instead of silently diverging the source from the index.

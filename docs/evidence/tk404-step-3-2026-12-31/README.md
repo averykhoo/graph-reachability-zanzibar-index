@@ -104,10 +104,24 @@ Each guard taken out fails tests (after the fix round, `test_tk404_changes_repor
 - Floors by collection: `MIN_TESTS_ALL` 8597 to 8559, `MIN_PG_ALL` 3084 to 3074, `MIN_PG_ON_SERVER` 2472 to
   2463 against `339ef32`; conformance unchanged.
 
+## Recheck of the fix round (VERIFIER)
+
+The recheck found one more shape at `dfb60fd`: a savepoint whose own commit fails in its flush and is then
+closed let lost reports through at `full` and `fixpoint`. The base caught it, and the fix round catches it. 30
+transaction shapes with planted faults, both tiers, both databases: none got through at the fix round.
+
 ## Not checked
 
-- Neither file reports a run against the Lean binary, the gate tiles as CI runs them, the multi-seed
-  `fuzz.yml`, or a full-size benchmark.
-- The four PostgreSQL skips were not compared with the base.
-- The verifier's report file is short: what it ran beyond the list above is not recorded here.
+- Nobody ran the Lean build or conformance against the Lean binary (739 conformance tests skip without it),
+  the gate tiles as CI runs them, the multi-seed `fuzz.yml`, or a full-size benchmark.
+- The verifier did not run the whole suite or the whole PostgreSQL leg. On `dfb60fd` it ran 78 changed and
+  neighbouring modules on SQLite (2801 passed, 27 skipped for want of the Lean binary) and the 34 of them that
+  use the server on PostgreSQL 16 (1273 passed). On the fix round it ran only the touched test modules and its
+  own savepoint scripts.
+- It did not test several writers at once on PostgreSQL, did not build the userdocs site or check its links,
+  and did not re-measure `MIN_PG_ON_SERVER`.
+- A savepoint opened below the Session (a raw `SAVEPOINT`, `Connection.begin_nested`) can still make the full
+  tier refuse a good commit.
+- The full tier has an older false refusal, also at `339ef32`: `keeps rows for dead node ids`, when a savepoint
+  opens or is released between a write and its cascade (TK-408). It is not fixed here.
 - `formal/probes/tk77` still passes a position to `run_cascade` and was not run.

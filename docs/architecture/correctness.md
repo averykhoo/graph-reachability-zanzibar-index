@@ -59,8 +59,8 @@ the backfill enumeration gap — all after the example-based suites were green.
 ## 3. Paranoia mode: making violations loud at the moment of writing
 
 Every commit in the test suite runs, inside the transaction, the invariant checker
-(`check_invariants`: **I1–I7 + I13 + I14** — the function body is the authority; the schema-dependent half, I3/I4/I5/I6
-+ I13, only runs when `schema_info` is supplied. I8 is compile-time, I9 is the
+(`check_invariants`: **I1–I7 + I13 + I14** — the function body is the authority; the schema-dependent half, most of I3 and
+I4-I7 + I14, only runs when `schema_info` is supplied. I8 is compile-time, I9 is the
 matrix/parity per-op fixpoint audit, and I11/I12 are test-level — none of those three
 groups runs here; `verification.md` has the per-invariant table) and, at the full tier on a
 schema with boolean relations, the check that every closure change the writes made was
