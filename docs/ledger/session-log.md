@@ -11,11 +11,32 @@ Append-only, newest first, one entry per session (FRAMEWORK §7.1).
 
 ---
 
-## 2026-12-26a · kind: open
+## 2026-12-26a · kind: close
 
-- **opened:** 2026-12-26T02:59:04+00:00 by claude-code/cloud
-- **start head:** 85e5688d74273090b525ce24acbc6b741c209e64
 - **tasks:** TK-349, TK-343, TK-331, TK-357
+- **rows:** TK-384 (merged, still open); TK-411, TK-412 (filed); TK-334 (NOW); TK-349 (closed);
+  TK-343 (closed); TK-331 (closed); TK-357 (closed)
+- **receipts:**
+  - guards: not run locally (DEC-44); the GitHub gate of c37b1db was still running; the lints are
+    green
+  - read: docs/handoff-cloud-session-2026-12-26.md
+  - housekeeping: hk run close: 0 writes, 0 op log lines
+  - banner: set
+- **summary** (the owner digest):
+  - Full Jira and full Confluence ran on all three engines, 12 of 12 cells, no wrong answer:
+    docs/evidence/full-scale-final-2027-01-01/.
+  - The graph index stores compressed sets and keeps no change log (DEC-49, DEC-50); 0.1.4 was
+    released (DEC-47).
+  - TK-384 merged: what an organization can see, in far fewer statements; its Confluence rerun is
+    half done.
+  - The graph engine gets one more attempt at wide writes, TK-411; then the owner decides archive or
+    small scale only (DEC-51).
+  - Provisional agent calls for the owner to review: no stored table for TK-384; the I5 gap
+    accepted; the set write and small speedups of TK-403 not built.
+- **Still owed:**
+  - read the gate of the newest commit
+  - what the open pause record PAU-3 lists
+- **start head:** 85e5688d74273090b525ce24acbc6b741c209e64
 
 ---
 

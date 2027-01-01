@@ -10,14 +10,17 @@ conventions in [`docs/README.md`](docs/README.md). The pre-engine note, with its
 **A user-assigned task overrides the ranking.** Do not re-rank at session start: work the task,
 then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
-## Banner (2026-12-23a)
+## Banner (2026-12-26a)
 
-- **Resume from the branch `claude/zealous-cray-qr926i`, not `master`.** Read
-  [`docs/handoff-cloud-session-2026-12-26.md`](docs/handoff-cloud-session-2026-12-26.md): what is merged, the
-  order of the work left, the side branches, the traps, and the agent's calls the owner has not reviewed.
-- 0.1.3 is the newest release (`6560444`). 0.1.4 is prepared, not tagged; it takes everything on the branch.
-  A tag is a release: only on the owner's word, pushed by the owner. `master` moves only with permission.
-- The gate is GitHub's run on the branch (DEC-44); it takes about 50 minutes.
+- **STOPPED 2027-01-01 on the owner's word, to save tokens. Resume from the branch
+  `claude/festive-lovelace-90qtk0`, not `master`**, with the open pause record. Everything is pushed; nothing
+  is left in the old cloud container.
+- In order: read the gate of the newest commit; finish TK-384 (steps in
+  `docs/evidence/tk384-confluence-rerun-2027-01-01/README.md`); then the cheap prototype of TK-411, memory
+  bound first, figures to the owner before a full build (DEC-51).
+- 0.1.4 is the newest release. A tag is a release: only on the owner's word. `master` moves only with
+  permission. This branch must not be squashed on the way to `master` (DEC-50 keeps a commit in its history).
+- The gate is GitHub's run on the branch (DEC-44); a new push cancels the running one.
 - The record engine is context-engine @ 8e253bb (framework 0.6). The top session delegates (DEC-13).
 
 ## Facts
