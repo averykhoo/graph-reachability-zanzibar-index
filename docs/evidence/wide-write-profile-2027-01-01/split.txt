@@ -1,0 +1,26 @@
+== jira
+ 36.5%  a Python object per pair: make, look up, change
+ 16.9%  put changed pairs into sets, one at a time
+ 13.2%  SQLAlchemy / node objects
+  7.8%  pass changes on to the next rule
+  6.5%  cascade: gather operands, write results
+  6.4%  pack/unpack: object-side bit strings (zlib)
+  4.6%  node upkeep (reference counts, lookup of nodes)
+  4.2%  SQLite itself (execute, fetch)
+  2.6%  pack/unpack: subject-side roaring sets
+  1.1%  work out the rules (and / or / but not)
+  0.1%  other
+[('run_marked (zanzibar/_interrupt.py:172)', 26), ('<module> (run.py:104)', 9)]
+== conf
+ 31.7%  a Python object per pair: make, look up, change
+ 18.9%  SQLAlchemy / node objects
+ 15.8%  cascade: gather operands, write results
+ 12.4%  put changed pairs into sets, one at a time
+  6.7%  pass changes on to the next rule
+  6.5%  node upkeep (reference counts, lookup of nodes)
+  3.4%  work out the rules (and / or / but not)
+  2.8%  SQLite itself (execute, fetch)
+  0.9%  pack/unpack: object-side bit strings (zlib)
+  0.9%  pack/unpack: subject-side roaring sets
+  0.3%  other
+[('run_marked (zanzibar/_interrupt.py:172)', 14), ('<module> (run.py:104)', 5)]

@@ -1,0 +1,1232 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2961497..a53ea13 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -88,6 +88,13 @@ The next version, and a breaking one.
+   sends far fewer statements to the graph index: what depends on the changed objects is read for
+   many of them at once.
+ 
++- `lookup`, filtered lookups and `lookup_bitmap` for a userset subject such as
++  `organization:o#member` no longer run one `check` for every object of the relations where a
++  group being a member of itself can change the answer. They work each such relation out as a
++  set, so the time follows the answer, not the number of objects in the store. A recursive
++  relation listed this way is followed level by level, not by recursion (the userset's own
++  object is still checked as before).
++
+ ### Upgrading
+ 
+ 1. Stop the writers, then upgrade every process. An old and a new process must not serve the same
+diff --git a/benchmarks/full_scale.py b/benchmarks/full_scale.py
+index 4373557..9714985 100644
+--- a/benchmarks/full_scale.py
++++ b/benchmarks/full_scale.py
+@@ -43,6 +43,7 @@ import warnings
+ import zlib
+ from pathlib import Path
+ 
++from pyroaring import BitMap
+ from sqlalchemy import event, text
+ from sqlalchemy.engine import make_url
+ from sqlalchemy.pool import NullPool
+@@ -79,6 +80,8 @@ GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group
+ READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', 'what can X see, names of the bitmap', *GROUP_ACTIONS)
+ #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
+ LOOKUPS = ('expand', 'who can see Y', 'what can X see', *NAMED, 'what can X see, group', 'what can X see, group, can_view')
++#: The Confluence world alone is asked this one, so it is in none of the lists above; asked once when slow.
++ORGANIZATION = 'what can an organization see'
+ #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
+ TIMED_LOOK = 0.05
+ #: ``--build-cap`` when it is not given: the graph index's build, and everything else.
+@@ -509,6 +512,15 @@ class Engine:
+         gc.collect()
+         self.store = self.open()
+ 
++    def organization_sees(self, name: str):
++        """What can every member of an organization see, as one group: ``lookup`` of ``organization:<name>#member``,
++        of every type and relation."""
++        from zanzibar import ExpandResult
++        res = self.store.lookup('member', 'organization', name)
++        got = ExpandResult(keys=frozenset(self.store.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(self.store.excluded_keys(res)))
++        self.session.rollback()
++        return got
++
+     def who_can(self, relation: str, o_type: str, name: str, ids=None):
+         got = self.store.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids)
+         self.session.rollback()
+@@ -576,6 +588,12 @@ class SetSide(Engine):
+         return ExpandResult(keys=keep(engine.result_keys(res)), markers=frozenset(m for m in res.markers if m == (obj, relation)),
+                             excluded_keys=keep(engine.excluded_keys(res)))
+ 
++    def organization_sees(self, name):
++        from zanzibar import ExpandResult
++        engine = self.store.engine
++        res = engine.lookup('member', 'organization', name)
++        return ExpandResult(keys=frozenset(engine.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(engine.excluded_keys(res)))
++
+     def who_can(self, relation, o_type, name, ids=None):
+         return self.store.engine.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids or own_ids())
+ 
+@@ -724,6 +742,21 @@ def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int,
+          near=[f'{prefix}{i}' for i in close], said={f'{prefix}{i}': listed(i) for i in some})
+ 
+ 
++def sampled_organization(emit, seed: int, ask: list, got, prefix: str, obj: str, count: int) -> None:
++    """For ``benchmarks/oracle_referee.py``: the answer to ``ORGANIZATION`` by (type, relation). ``can_view`` of
++    ``obj`` is sampled listed and not, like a person's; of every other relation, listed names only."""
++    listed: dict = {}
++    for t, name, relation in got.keys:
++        listed.setdefault((t, relation), []).append(name)
++    mine = BitMap(OWN + int(x[len(prefix):]) for x in listed.pop((obj, 'can_view'), ()))
++    held = argparse.Namespace(covers_all=False, bitmap=lambda: mine)
++    sampled_names(emit, seed, ORGANIZATION, [*ask, 'can_view', obj, None], prefix, count, held, 50)
++    for (t, relation), names in sorted(listed.items()):
++        r = random.Random(f'{seed} {t} {relation}')
++        emit('sampled', op=ORGANIZATION, ask=[*ask, relation, t, None], k=20, listed=len(names), unlisted=0, strange=0,
++             near=[], said=dict.fromkeys(r.sample(sorted(names), min(20, len(names))), True))
++
++
+ # ---------------------------------------------------------------------------
+ # The stages, each in a process of its own
+ # ---------------------------------------------------------------------------
+@@ -1018,7 +1051,7 @@ class Stage:
+         # A call over ``--slow-s`` makes its class slow: a lookup is then asked once, a check twice. Not the
+         # process's very first call, which builds what later calls use.
+         over = self.a.slow_s
+-        most = 1 if op.startswith(LOOKUPS) else 2
++        most = 1 if op.startswith((*LOOKUPS, ORGANIZATION)) else 2
+         enough = f"a call took over {over:g} s, so {'one is' if most == 1 else 'two are'} made at most"
+         peaks: list = []                        # (name, size, figures) of the calls of ``memory``
+         of = group or (lambda q: '')
+@@ -1266,12 +1299,21 @@ class Stage:
+             keep()
+             who = lambda q: q[1]  # noqa: E731
+             kept: dict = {}                     # the timed answers in the app's numbers, for the referees
++            organizations: dict = {}            # and the answers to ORGANIZATION
+ 
+             def see(q, numbers=None):
+                 got = e.can_see(q[1], self.obj, numbers)
+                 if numbers is not None or self.side is SetSide:
+                     kept[q[1]] = got
+                 return got
++            if getattr(a, 'world', None) == 'confluence':   # one group as the subject: everybody licensed
++
++                def organization(q):
++                    organizations[q[1]] = e.organization_sees(q[1])
++                    return organizations[q[1]]
++                self.ask(ORGANIZATION, [('organization', 'org1')], organization, expand_answer,
++                         lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=who)
++                keep()
+             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
+                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'), group=sampled)
+             keep()
+@@ -1307,6 +1349,8 @@ class Stage:
+                 some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
+                 self.expect([OWN + i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
+                             'check and "what can X see" disagree', user=user)
++            for name, got in organizations.items():
++                sampled_organization(self.emit, a.seed, ['member', 'organization', name], got, self.prefix, self.obj, qs['objects'])
+             self.at('referee ghost0')
+             nobody = e.can_see('ghost0', self.obj, ids).bitmap()
+             refereed = 1                        # lookups made again here: the nobody
+diff --git a/benchmarks/oracle_referee.py b/benchmarks/oracle_referee.py
+index 04c1f25..147d0a6 100644
+--- a/benchmarks/oracle_referee.py
++++ b/benchmarks/oracle_referee.py
+@@ -29,6 +29,8 @@ RIGHT, ALLOW, DENY, NOT = 'right', 'WRONG ALLOW', 'WRONG DENY', 'not refereed'
+ WORLD_OPTIONS = ('world', 'profile', 'scale', 'seed', 'group_depth', 'users', 'restricted_share', 'overlap', 'issue_mult')
+ #: Reads whose record is a digest of the whole answer; their names are judged only through ``sampled`` lines.
+ LOOKUPS = ('who can see Y', 'what can X see')
++#: ``full_scale.ORGANIZATION``, asked in Confluence only: judged as ``LOOKUPS`` are, and no kind every cell answers.
++ORGANIZATION = 'what can an organization see'
+ #: The record fields that name a cell (``full_scale.Cell``).
+ CELL = ('site', 'profile', 'scale', 'share', 'users', 'seed', 'engine', 'db')
+ #: Every cell answers each of these; a run in which one was never judged is not a pass.
+@@ -253,9 +255,9 @@ def claims(recs: list, plans: list | None, gaps: list | None = None) -> tuple[li
+                     cut[r['kind']] = r['stopped']
+         elif op.startswith('delete: '):
+             removed[r['kind']] = r.get('count', 0)          # its answers are those of its ``insert: ``
+-        elif op.startswith(('expand', *LOOKUPS)):
++        elif op.startswith(('expand', *LOOKUPS, ORGANIZATION)):
+             read = next(x for x in ('expand', 'who can see Y', 'what can X see, group, can_view',
+-                                    'what can X see, group', 'what can X see') if op.startswith(x))
++                                    'what can X see, group', 'what can X see', ORGANIZATION) if op.startswith(x))
+             for name in r.get('answers') or {}:
+                 if read == 'expand':
+                     skipped.append(('expand', name, 'the record holds a digest of the answer only'))
+diff --git a/docs/evidence/tk384-organization-lookup-2026-12-31/README.md b/docs/evidence/tk384-organization-lookup-2026-12-31/README.md
+new file mode 100644
+index 0000000..4410c0b
+--- /dev/null
++++ b/docs/evidence/tk384-organization-lookup-2026-12-31/README.md
+@@ -0,0 +1,84 @@
++# TK-384: what `organization#member` sees, worked out as sets at read time
++
++FROZEN 2026-12-31 (session 2026-12-26a): the measurement and the decision as made that day.
++
++Labels: **measured** (run, numbers literal), **reasoned** (argued, not run), **not verified**.
++Base `80e5114`. Confluence world of `benchmarks/atlassian_scale_gen.py`, `restricted_share=0.05`, 1,000 users,
++600,000 pages at f=1. SQLite, a shared 4-core, 16 GB machine; one run each, times are rough.
++
++## Result
++
++The stored table of TK-384 is **not needed** for the forward lookup. No stored data changes: the moved relations are
++worked out as sets at read time (`src/zanzibar/graphindex/selfsets.py`). PROVISIONAL, an agent's call.
++
++## Before (measured, `80e5114`), "what can organization:org1#member see", all types and relations
++
++| f (pages) | time | statements | answers |
++|---|---|---|---|
++| 0.01 (6,000) | 14.5 s | 45,998 | 34 |
++| 0.05 (30,000) | 116 s | 339,274 | 67 |
++| 1.0 (600,000) | about an hour (**reasoned**, never run) | about 1.2 M checks | |
++
++Same stores, same day: a person 23 ms and 88 ms (26 k and 131 k answers), a team group 5 ms and 9 ms;
++`check` of the organization 8 ms (a space) and 0.2 ms (a page); "who can see Y" (lists usersets) 2 to 13 ms on
++spaces and pages; filtered to `space#granted_view` 26 and 69 ms; filtered to `page#can_view` 3 to 4 ms.
++
++Why: the self-relation moves nine space and page relations for `organization#member`; the lookup ran one `check`
++per object of those types, so 2 per page. `page#can_manage_restrictions` and `can_remove_restrictions` answer
++nothing in this world.
++
++**The benchmark did not ask this question**: `benchmarks/full_scale.py` (what `--mode full` of
++`atlassian_scale_bench.py` runs) asks people, and for Jira groups; nothing as an organization.
++
++## After (measured)
++
++| f | organization lookup | statements | answers | filtered `space#granted_view` | `lookup_bitmap` of it |
++|---|---|---|---|---|---|
++| 0.01 | 56 ms | 37 | 34 | 9 ms | 9 ms |
++| 0.05 | 106 ms | 37 | 67 | 15 ms | 15 ms |
++| 0.2 | 156 ms | 37 | 106 | 23 ms | 24 ms |
++| 1.0 | 237 ms | 38 | 226 | 36 ms | 36 ms |
++
++Worst case for the answer size: `organization:org1#member perm_admin space:SP0` added (the biggest space), so that
++page relations answer too: 183,604 answers at f=1 in **1.25 s**, 360 statements, Python peak 42 MB
++(12 s with `tracemalloc` on), process peak 119 to 155 MB. At f=0.05: 11,973 answers in 0.25 s under a profiler.
++
++Person, team group, `check` and "who can see Y" at f=1 (measured after): 1.4 s (2.6 M answers, one statement),
++66 ms, 0.2 to 9 ms, 2 to 10 ms. Their code paths are unchanged, apart from what is under "Also changed".
++
++A recursive moved relation (not in Confluence; a folder chain where `view` comes `from parent`) is solved one level a
++round: 50 deep 0.07 s, 200 deep 0.32 s, 600 deep 1.4 s. Faster than in proportion at depth; before, `check` per object
++raised `RecursionError` past some hundred levels.
++
++## How
++
++`UsersetMoves` names the moved relations, as before. For each, the compiled plan is applied to sets of names:
++`or` union, `and` intersection, `but not` difference; a closure leaf is what the subject's own nodes reach; a granted
++userset or a `from` is the children of the set of the relation below; a recursive component iterates from empty sets.
++A relation that is not moved is the stored residue. On the subject's own object every derived relation is decided by
++`check`. Inside a write call the old loop still runs.
++
++Also changed: a userset lookup no longer keeps the closure of its nodes for later checks (there are no per-object
++checks left), so `_keep_reach` is gone; `_reach` now holds only the reverse lookup's rows. With it went one test of
++`tests/test_tk349_lookup_once.py` (`test_a_bare_name_is_read_from_the_database_beside_a_kept_closure`): nothing keeps
++a closure any more. Its twin for the reverse rows stays.
++
++## Proof that the answers are equal (measured)
++
++- `tests/test_tk384_self_sets.py`: each leaf kind over several objects, random worlds with three names, check and
++  both lookups against `tests/oracle.py`; a bound on checks and statements. Sabotage in its docstrings.
++- `tests/test_tk356_group_reads.py` unchanged and green.
++- Two campaigns outside the gate, the same comparisons, 0 differences: about 1,300 random worlds with two names
++  (216,000 checks, 16,000 userset lookups), and about 2,300 with three names and up to 24 tuples (about 860,000
++  checks, 42,000 lookups).
++- PostgreSQL: `test_tk384_self_sets.py` and `test_tk356_group_reads.py`, 39 passed.
++- The three engines of `benchmarks/full_scale.py` give the same answer to the new row on a small Confluence site
++  (f=0.002, 16 answers).
++
++## Not covered
++
++- Lean: lookups were never modelled; `formal/CORRESPONDENCE.md` says so for this path too. Nothing proved.
++- PostgreSQL timings: not measured (correctness only).
++- Sets between the operators can be larger than the answer (an `and` of a large `from` and an empty stored set reads
++  the large one first). The bound is the sizes of the operands, not strictly the answer.
++- "Who can see Y" was already fast here and is unchanged; its recursion limit is unchanged.
+diff --git a/formal/CORRESPONDENCE.md b/formal/CORRESPONDENCE.md
+index 9a5d80e..cb29be7 100644
+--- a/formal/CORRESPONDENCE.md
++++ b/formal/CORRESPONDENCE.md
+@@ -1568,10 +1568,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
+   read the rows those checks share once per lookup, on a private copy of the index
+   (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`). Since `TK-356` (2026-12-27)
+   they decide far fewer: the stored answer is listed, and `check` corrects it only on
+-  `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object and the moved
+-  keys (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
++  `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object
++  (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
+   a walk of the object's plan finds (`::WildcardIndex._userset_candidates`, closure rows from
+-  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan evaluation
++  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The forward lookup of a moved relation is not a
++  `check` per object since `TK-384` (2026-12-31): the compiled plan is applied to sets of names
++  (`src/zanzibar/graphindex/selfsets.py::SelfSets.objects`), its leaf rules those of
++  `src/zanzibar/graphindex/processor.py::_EvalContext`; also unmodelled, tested against the oracle
++  (`tests/test_tk384_self_sets.py`). The plan evaluation
+   and the probes are the same code. That a kept row equals the row a second read
+   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
+   after; it is argued, not modeled. Since `TK-380` / `TK-387` no attempt is returned untested: every
+@@ -1585,7 +1589,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
+   **`TK-381` (2026-12-27):** what can X see reads only what can grant.
+   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
+   `src/zanzibar/graphindex/pairreads.py::reached`) lists what `_collect_reachable` lists, without
+-  loading nodes or reading leaf families, when nothing keeps the ids; the residue memberships of
++  loading nodes or reading leaf families, outside a write (inside one the ids are read and classified); the residue memberships of
+   the subject are read from the reverse sets (`src/zanzibar/graphindex/pairreads.py::residue_grants`,
+   `TK-382` below), and `lookup_bitmap` numbers node ids through
+   `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
+diff --git a/formal/FINAL_REVIEW.md b/formal/FINAL_REVIEW.md
+index 0012b70..84960bf 100644
+--- a/formal/FINAL_REVIEW.md
++++ b/formal/FINAL_REVIEW.md
+@@ -28,18 +28,18 @@ number INTO it over restating it.
+ | quantity | value |
+ |---|---|
+ | `formal/conformance/` collected | **1297** |
+-| `tests/` collected | **8449** |
+-| whole-repo suite | **9746** |
++| `tests/` collected | **8460** |
++| whole-repo suite | **9757** |
+ | differential conformance tests | **1211** across **20** files |
+ | gate-tooling conformance tests | **86** across **4** files |
+ | audited theorems (`#print axioms` in `Audit.lean`) | **787** |
+ | audit identity pin (`audited_theorems.txt`) | **787** |
+ | headline definition pin | **340** rows (**327** declarations + ambient) |
+-| `CORRESPONDENCE.md` anchors | **1109** (**664** Python + **445** Lean) |
++| `CORRESPONDENCE.md` anchors | **1111** (**666** Python + **445** Lean) |
+ | `corpus.SCHEMAS` | **30** |
+ | `corpus.GRAPH_FRAGMENT` (graph-side gates) | **27** |
+ | spec-scope corpora (four dicts) | **38** = 30 + 5 `TTU_USERSET` + 2 `SELF_REFERENTIAL` + 1 `MULTI_STRATUM` |
+-| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8449, `EXPECTED_MIN_AUDITS`=460 |
++| gate floors (`verify.sh`) | `MIN_CONF_ALL`=1297 (=150+1147), `MIN_TESTS_ALL`=8460, `EXPECTED_MIN_AUDITS`=460 |
+ 
+ **State-gate projection ledger — what the differential gate does NOT compare.**
+ Driven fresh over all **27** `GRAPH_FRAGMENT` corpora through the real graph
+diff --git a/formal/correspondence_anchor_pin.txt b/formal/correspondence_anchor_pin.txt
+index b594f3c..4640948 100644
+--- a/formal/correspondence_anchor_pin.txt
++++ b/formal/correspondence_anchor_pin.txt
+@@ -509,6 +509,7 @@ src/zanzibar/graphindex/residuesets.py::Collected	py:class-shell	dfe4615bec58808
+ src/zanzibar/graphindex/residuesets.py::apply	py:function	6161b2f2b9c34362
+ src/zanzibar/graphindex/residuesets.py::objects_naming	py:function	e4acb85d48d71e24
+ src/zanzibar/graphindex/residuesets.py::recorders	py:function	2737271f4454178f
++src/zanzibar/graphindex/selfsets.py::SelfSets.objects	py:function	730027d3710ee991
+ src/zanzibar/graphindex/unheard.py::Unheard	py:class-shell	cd0c7c55dafb3395
+ src/zanzibar/graphindex/unheard.py::Unheard.add	py:function	f6a3898757dc0d14
+ src/zanzibar/graphindex/unheard.py::_give_back	py:function	9c17ac3bd8bded59
+@@ -517,10 +518,10 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._add_tuple_trusted	py:functio
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._at_one_moment	py:function	fcda4888ec373986
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._bridge_degree	py:function	c98ba27f77c4b093
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_derived	py:function	7e72f3564a7c7246
+-src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal	py:function	5301cf31ea114e06
++src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal	py:function	6a1be9e5aea348f1
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._check_internal.key	py:function	0494efd18af4608f
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._classify_ids	py:function	392d92d69a86993f
+-src/zanzibar/graphindex/wildcard.py::WildcardIndex._collect_reachable	py:function	b339b5dd6a099087
++src/zanzibar/graphindex/wildcard.py::WildcardIndex._collect_reachable	py:function	7472ea520b2c8bfa
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._collect_residue_memberships	py:function	2eeb2b30eb02c086
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._collect_reverse	py:function	e018fe75220dcfc6
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._derived_read_eval	py:function	d085653b16d8381b
+@@ -528,7 +529,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._ensure_bridges	py:function	1
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._ensure_entity_middles	py:function	1cd8ff35c8acab63
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._entity_has_witness	py:function	34b1cc04224390b3
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_filtered	py:function	a94382309486ceb5
+-src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_matching	py:function	cab0efaffd6e1fa6
++src/zanzibar/graphindex/wildcard.py::WildcardIndex._lookup_matching	py:function	772f4b263676f33e
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._maybe_remove_bridges	py:function	2b789247b8f03db4
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._position	py:function	b6c2518769d4a5bf
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets	py:function	92ca204c57ee7217
+@@ -537,7 +538,7 @@ src/zanzibar/graphindex/wildcard.py::WildcardIndex._reject_latent_star_cycle	py:
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._reject_star_self_edge	py:function	ed342dcf336e676c
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._remove_tuple_trusted	py:function	39acd0a93b0eb4c4
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._residue_state	py:function	09bd445fe3f0860a
+-src/zanzibar/graphindex/wildcard.py::WildcardIndex._self_lookup	py:function	a0a9e22ca22d1bba
++src/zanzibar/graphindex/wildcard.py::WildcardIndex._self_lookup	py:function	c9fb893e8d8a6e1e
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._strip_bridges	py:function	38f2b6915d91da34
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._sync_entity_middles	py:function	c28b05abcab1f7fa
+ src/zanzibar/graphindex/wildcard.py::WildcardIndex._userset_candidates	py:function	6cb685816e705972
+diff --git a/formal/verify.sh b/formal/verify.sh
+index 4937f08..598c093 100644
+--- a/formal/verify.sh
++++ b/formal/verify.sh
+@@ -798,7 +798,7 @@ MIN_CONF_ALL=1297
+ #   went: 106 of tests/test_tasktool.py, 2 params of tests/test_read_scope_guard.py, 1 of
+ #   tests/test_handoff_lint_warn_budget.py, 1 renamed in tests/test_tk130_handoff_size_caps.py. 2 came in the latter.
+ #   No server-backed module changed, so the pg floors stand.
+-MIN_TESTS_ALL=8449
++MIN_TESTS_ALL=8460
+ 
+ # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
+ #
+diff --git a/src/zanzibar/graphindex/pairreads.py b/src/zanzibar/graphindex/pairreads.py
+index 0e8a813..597eca0 100644
+--- a/src/zanzibar/graphindex/pairreads.py
++++ b/src/zanzibar/graphindex/pairreads.py
+@@ -179,6 +179,23 @@ def families_of(session: Session, store_id: str, ids: BitMap
+     return {k: v & ids for k, v in found.items()}
+ 
+ 
++def of_family(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
++              ) -> BitMap:
++    """Those of ``ids`` that are concrete ``(type_, predicate)`` nodes: ``families_of`` for one
++    family, reading no other."""
++    out_bits = pairsets.LAYOUT.out_bits
++    chunks = sorted({i >> out_bits for i in ids})
++    found = BitMap()
++    query = text(f'select chunk, body from {_tables()[2]} where store_id = :store and '
++                 'chunk in :chunks and type = :t and predicate = :p'
++                 ).bindparams(bindparam('chunks', expanding=True))
++    for i in range(0, len(chunks), IDS_PER_STATEMENT):
++        for chunk, body in session.execute(query, dict(
++                store=store_id, t=type_, p=predicate, chunks=chunks[i:i + IDS_PER_STATEMENT])):
++            _add_bits(found, chunk, body)
++    return found & ids
++
++
+ # --------------------------------------------------------------------------- #
+ # "What can X see" and "who can see Y" of one shape
+ # --------------------------------------------------------------------------- #
+@@ -501,6 +518,24 @@ def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate
+         ).scalar_one() <= 3 * len(ids)
+ 
+ 
++def ids_of_names(session: Session, store_id: str, names: set[str], type_: str, predicate: str
++                 ) -> tuple[list[int], set[str]]:
++    """The ids of the concrete ``(type_, predicate)`` nodes with these names, and the names
++    that have no such node: ``names_of`` the other way. Not a statement on pairs."""
++    query = text(f'select id, name from {_NODE_TABLE} where store_id = :store and '
++                 "predicate = :p and type = :t and wildcard = '' and name in :names"
++                 ).bindparams(bindparam('names', expanding=True))
++    ids, left = [], set(names)
++    wanted = sorted(names)
++    for at in range(0, len(wanted), IDS_PER_STATEMENT):
++        for i, name in session.execute(query, dict(
++                store=store_id, t=type_, p=predicate,
++                names=wanted[at:at + IDS_PER_STATEMENT])):
++            ids.append(i)
++            left.discard(name)
++    return ids, left
++
++
+ def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
+              ) -> tuple[set[str], int]:
+     """The names of the concrete ``(type_, predicate)`` nodes among ``ids``, and how many of
+diff --git a/src/zanzibar/graphindex/selfsets.py b/src/zanzibar/graphindex/selfsets.py
+new file mode 100644
+index 0000000..5794986
+--- /dev/null
++++ b/src/zanzibar/graphindex/selfsets.py
+@@ -0,0 +1,195 @@
++"""Which objects a userset ``T:x#p`` has a derived relation on, worked out as SETS.
++
++For the relations where OpenFGA's userset self-relation can change the stored answer on other
++objects, ``lookup`` asks here once per relation instead of ``check`` once per object. The
++compiled plan is applied to sets of object names: union, intersection, difference, and for
++``from`` and userset grants the children of the members of the set below. Invariant: the set
++for ``(type, relation)`` holds exactly the names ``n`` for which the reflexive ``check`` on
++``type:n`` is True. The leaf rules are those of ``processor._EvalContext``.
++"""
++# Provenance: TK-384; docs/evidence/tk384-organization-lookup-2026-12-31/README.md.
++
++from __future__ import annotations
++
++from typing import TYPE_CHECKING
++
++from pyroaring import BitMap
++
++from zanzibar.schema.boolean import (PClosureLeaf, PDerivedComputed, PDerivedUserset,
++                                     PExclusion, PIntersection, PUnion)
++
++from . import pairreads
++
++if TYPE_CHECKING:   # wildcard imports this module
++    from .wildcard import WildcardIndex
++
++Key = tuple[str, str]                               # (object type, relation)
++NodeKey = tuple[str, str, str, str]                 # (predicate, type, name, wildcard)
++
++
++class SelfSets:
++    """The sets for one concrete userset subject, each read and worked out once. Only reads;
++    the caller holds the position of the index still (``WildcardIndex._read_once``)."""
++
++    def __init__(self, widx: WildcardIndex, s_pred: str, s_type: str, s_name: str):
++        self.widx, self.s_pred, self.s_type, self.s_name = widx, s_pred, s_type, s_name
++        self.subject = (s_pred, s_type, s_name)
++        self.compiled = widx._read_processor().compiled
++        self.session, self.store = widx.idx.session, widx.idx.store_id
++        self._sets: dict[Key, set[str]] = {}
++        self._reach: dict[int, set[int]] = {}
++        self._own: dict[Key, bool] = {}
++        self._mine: BitMap | None = None                    # ids the subject reaches
++        self._granted: BitMap | None = None                 # ids the residues give it
++        self._mentioned: bool | None = None                 # a tuple names its own object
++
++    def objects(self, t: str, rel: str) -> set[str]:
++        """The names of the ``t`` objects the subject has ``rel`` on, its own among them where
++        it IS that userset. Not to be changed."""
++        key = t, rel
++        got = self._sets.get(key)
++        if got is not None:
++            return got
++        if key not in self.compiled.tainted:
++            got = self._sets[key] = self._closure(t, rel)
++        elif not self._far(key):
++            got = self._sets[key] = self._patched(key, self._residue_names(key))
++        elif self.compiled.plans[key].scc is None:
++            got = self._sets[key] = self._patched(key, self._evaluate(key))
++        else:
++            self._solve(self.compiled.sccs[self.compiled.plans[key].scc])
++            got = self._sets[key]
++        return got
++
++    def _far(self, key: Key) -> bool:
++        return self.widx._moved(self.s_pred, self.s_type, *key, own_object=False)
++
++    def _solve(self, members) -> None:
++        """A recursive component: from empty sets, evaluate until nothing is added. Nothing
++        under a ``but not`` is in its own component, so the sets only grow."""
++        far = [k for k in members if self._far(k)]
++        for key in far:
++            self._sets[key] = set()
++        for key in members:
++            if key not in far:
++                self.objects(*key)
++        grew = True
++        while grew:
++            grew = False
++            for key in far:
++                new = self._patched(key, self._evaluate(key))
++                if not new <= self._sets[key]:
++                    self._sets[key] = self._sets[key] | new
++                    grew = True
++
++    def _patched(self, key: Key, names: set[str]) -> set[str]:
++        """``names`` with the subject's own object decided by ``check``: there the
++        self-relation can change a key that it changes nowhere else."""
++        t, rel = key
++        if t != self.s_type:
++            return names
++        own = self._own.get(key)
++        if own is None:
++            own = self._own[key] = self.widx.check(self.s_pred, self.s_type, self.s_name,
++                                                   rel, t, self.s_name)
++        return names | {self.s_name} if own else names - {self.s_name}
++
++    # -- the plan --
++
++    def _evaluate(self, key: Key) -> set[str]:
++        return self._node(key[0], self.compiled.plans[key].tree)
++
++    def _node(self, t: str, node) -> set[str]:
++        if isinstance(node, PUnion):
++            return set().union(*(self._node(t, c) for c in node.children))
++        if isinstance(node, PIntersection):
++            out = self._node(t, node.children[0])
++            for child in node.children[1:]:
++                if not out:
++                    break
++                out = out & self._node(t, child)
++            return out
++        if isinstance(node, PExclusion):
++            out = self._node(t, node.base)
++            return out - self._node(t, node.subtract) if out else out
++        if isinstance(node, PClosureLeaf):
++            return self._closure(t, node.predicate)
++        if isinstance(node, PDerivedComputed):
++            return self.objects(t, node.relation)
++        if isinstance(node, PDerivedUserset):
++            st, sp = node.subject_type, node.subject_predicate
++            held = self.objects(st, sp)
++            return self._children([(sp, st, x, '') for x in held], t, node.predicate)
++        # ``target from tupleset``: the children of the parents that hold the target (the
++        # subject's own ``T:x`` among them where it is that userset).
++        keys: list[NodeKey] = []
++        for pt in node.parent_types:
++            held = self.objects(pt, node.target_rel)
++            keys += [('...', pt, y, '') for y in held]
++            if self._star_holds(pt, node.target_rel, held):
++                keys.append(('...', pt, '*', 'any'))
++        return self._children(keys, t, node.tupleset_rel)
++
++    def _star_holds(self, pt: str, target: str, held: set[str]) -> bool:
++        """Does a stored ``pt:*`` parent hold ``target``, whose holders are ``held``? As
++        ``check`` has it (``_EvalContext.ttu_check``): always for a userset of the subject's
++        own shape, else only through an instance, a name that has a node. The subject's own
++        name can be in ``held`` and have none; every other name was read from a node."""
++        if (pt, target) == (self.s_type, self.s_pred):
++            return True
++        if pt != self.s_type or self.s_name not in held:
++            return bool(held)
++        if len(held) > 1:
++            return True
++        if self._mentioned is None:                         # one query, however often asked
++            self._mentioned = bool(self.widx._entity_nodes(pt, self.s_name))
++        return self._mentioned
++
++    # -- the rows --
++
++    def _reached(self, node_id: int) -> set[int]:
++        got = self._reach.get(node_id)
++        if got is None:
++            got = self._reach[node_id] = self.widx.idx.lookup_reachable(node_id)
++        return got
++
++    def _names(self, ids: BitMap, t: str, rel: str) -> set[str]:
++        """The names of those ``ids`` that are concrete ``(t, rel)`` nodes."""
++        if ids:
++            ids = pairreads.of_family(self.session, self.store, ids, t, rel)
++        if not ids:
++            return set()
++        names, gone = pairreads.names_of(self.session, self.store, ids, t, rel)
++        if gone:
++            raise self.widx._stale_ids()
++        return names
++
++    def _children(self, parents: list[NodeKey], t: str, rel: str) -> set[str]:
++        """The names of the ``(t, rel)`` nodes these nodes reach: for a userset storage leaf
++        and for a tupleset, the objects that hold one of them in a stored tuple."""
++        if not parents:
++            return set()
++        ids = BitMap()
++        for node_id in self.widx.idx.resolve_node_ids(parents).values():
++            ids.update(self._reached(node_id))
++        return self._names(ids, t, rel)
++
++    def _closure(self, t: str, rel: str) -> set[str]:
++        """An ordinary relation or leaf: what the subject's own nodes reach (the probes of
++        ``WildcardIndex._check_internal``), and its own object if the self-relation puts it
++        there."""
++        if self._mine is None:
++            self._mine = BitMap()
++            for node_id in self.widx._self_nodes(self.s_pred, self.s_type, self.s_name):
++                self._mine.update(self._reached(node_id))
++        out = self._names(self._mine, t, rel)
++        if t == self.s_type and rel in self.widx._seed_index.get((self.s_type, self.s_pred), ()):
++            out = out | {self.s_name}
++        return out
++
++    def _residue_names(self, key: Key) -> set[str]:
++        """The stored answer of a derived relation."""
++        if self._granted is None:
++            self._granted = pairreads.residue_grants(self.session, self.store,
++                                                     (self.s_type, self.s_pred, self.s_name))
++        return self._names(self._granted, *key)
+diff --git a/src/zanzibar/graphindex/wildcard.py b/src/zanzibar/graphindex/wildcard.py
+index c55e6ed..66888a1 100644
+--- a/src/zanzibar/graphindex/wildcard.py
++++ b/src/zanzibar/graphindex/wildcard.py
+@@ -34,6 +34,7 @@ from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, one_state, p
+ from .invariants import InvariantViolation
+ from .models import IndexGeneration, IndexStore, Node, Residue
+ from .overlay import Overlay, opened
++from .selfsets import SelfSets
+ from zanzibar._autoflush import own_autoflush
+ from zanzibar._interrupt import poison_unless_owned
+ from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, OrdinalScope,
+@@ -207,13 +208,13 @@ class WildcardIndex:
+         # ``DeltaProcessor`` built over this facade registers itself; otherwise one is
+         # built on first need from ``SchemaInfo.compiled``.
+         self._self_read_proc: DeltaProcessor | None = None
++        # Only on the private copy ``_read_once`` makes: ``('to', id)`` -> the ids of the usersets
++        # that reach the node.
++        self._reach: dict[tuple[str, int], Collection[int]] | None = None
+         # TK-312: the reflexive derived reads in flight, so a data cycle through a
+         # positive recursion (page:a parent page:b, page:b parent page:a) re-enters as
+         # False instead of recursing without end (the oracle's lowlink guard in miniature).
+         self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
+-        # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
+-        # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
+-        self._reach: dict[tuple[str, int], Collection[int]] | None = None
+         # Inside ``_at_one_moment`` on this thread; shared with the private copies.
+         self._guarded = _ThreadFlag()
+         # Scalar subqueries that ``_position`` reads too (``Store`` adds its cursor).
+@@ -1132,11 +1133,8 @@ class WildcardIndex:
+             return False
+ 
+         reach = self._reach
+-        if reach is not None and all(
+-                ('from', a) in reach or (s_pred != '...' and ('to', b) in reach)
+-                for a, b in keys):
+-            return any(b in reach['from', a] if ('from', a) in reach else a in reach['to', b]
+-                       for a, b in keys)
++        if reach is not None and s_pred != '...' and all(('to', b) in reach for _a, b in keys):
++            return any(a in reach['to', b] for a, b in keys)
+ 
+         m = opened(self.idx.session, self.idx.store_id)
+         if m is not None:
+@@ -1431,9 +1429,6 @@ class WildcardIndex:
+         if (s_type, s_pred) in self.schema_info.leaf_families:
+             return result
+ 
+-        if (self._reads_self_relation(s_pred, s_type, s_name)
+-                and not self._moved_anywhere(s_pred, s_type)):
+-            self._reach = None      # nothing to evaluate on other objects: keep no closure
+         if s_name == '*':
+             self._collect_reachable(self._w_node(s_type, s_pred, 'any', create=False), result)
+         else:
+@@ -1456,9 +1451,10 @@ class WildcardIndex:
+         out of every declared SEED node (and of a witnessed seed shape's ``w_any``), the
+         twin of the read's seed probes. Derived answers: the STORED ones, as for a person
+         (TK-356), corrected by ``check`` on the subject's own object, relation by relation,
+-        and on every entity of the relations the schema says the self-relation can move
+-        elsewhere (``UsersetMoves``). A correction also drops a stored answer that ``check``
+-        refuses. Keys with no node go to ``implicit_keys``. ``o_type`` / ``relation`` leave
++        and for the relations the schema says the self-relation can move elsewhere
++        (``UsersetMoves``) as one set each (``SelfSets``), which replaces their stored
++        answers. A correction also drops a stored answer that ``check`` refuses. Keys with
++        no node go to ``implicit_keys``. ``o_type`` / ``relation`` leave
+         out every object of another type or relation, before it is read or checked (TK-386);
+         with them the caller has already read the stored answers."""
+         kind = shape_filter('lookup', o_type, relation)
+@@ -1485,15 +1481,49 @@ class WildcardIndex:
+         decide = [(s_type, s_name, rel) for t, rel in sorted(self._declared_keys())
+                   if t == s_type and wanted(t, rel)]
+         far = self._moved_anywhere(s_pred, s_type, o_type, relation)
+-        names = {t: self._entity_names(t) for t in sorted({t for t, _rel in far})}
+-        decide += [(t, name, rel) for t, rel in far for name in names[t]
+-                   if (t, name) != (s_type, s_name)]           # its own: decided already
++        sets = None
++        if far and opened(self.idx.session, self.idx.store_id) is None:
++            sets = SelfSets(self, s_pred, s_type, s_name)
++        elif far:                       # inside a write: key by key, over the rows it holds
++            names = {t: self._entity_names(t) for t in sorted({t for t, _rel in far})}
++            decide += [(t, name, rel) for t, rel in far for name in names[t]
++                       if (t, name) != (s_type, s_name)]       # its own: decided already
+         keys = {(t, name, rel) for t, name, rel in decide
+                 if self.check(s_pred, s_type, s_name, rel, t, name)}
+         refused = [(rel, t, name, '') for t, name, rel in decide if (t, name, rel) not in keys]
+         result.node_ids.difference_update(self.idx.resolve_node_ids(refused).values())
++        if sets is not None:            # the set of each relation replaces the stored one
++            session, store = self.idx.session, self.idx.store_id
++            stored = pairreads.families_of(session, store, BitMap(result.node_ids))
++            for t, rel in far:
++                result.node_ids.difference_update(stored.get((t, rel), ()))
++                listed = sets.objects(t, rel)
++                if t == s_type:
++                    listed = listed - {s_name}            # its own: decided already
++                ids, unmade = pairreads.ids_of_names(session, store, listed, t, rel)
++                result.node_ids.update(ids)
++                result.implicit_keys.update((t, name, rel) for name in unmade)
+         self._add_keys(result, keys)
+ 
++    def _self_nodes(self, s_pred: str, s_type: str, s_name: str) -> list[int]:
++        """The ids of the nodes a userset ``T:x#p`` reaches from: its own, its shape's
++        ``w_any``, those of its seed relations, and their ``w_any`` when ``T:x`` is
++        witnessed."""
++        nodes = [self._get_concrete(s_pred, s_type, s_name)]
++        if (s_type, s_pred) in self.schema_info.subject_wildcard_shapes:
++            nodes.append(self._w_node(s_type, s_pred, 'any', create=False))
++        witnessed = None
++        for r1 in sorted(self._seed_index.get((s_type, s_pred), ())):
++            if r1 == s_pred or (s_type, r1) in self.schema_info.leaf_families:
++                continue
++            nodes.append(self._get_concrete(r1, s_type, s_name))
++            if (s_type, r1) in self.schema_info.subject_wildcard_shapes:
++                if witnessed is None:
++                    witnessed = self._entity_has_witness(s_type, s_name)
++                if witnessed:
++                    nodes.append(self._w_node(s_type, r1, 'any', create=False))
++        return [persisted_id(n) for n in nodes if n is not None]
++
+     def _declared_keys(self) -> frozenset[tuple[str, str]]:
+         """Every declared ``(type, relation)`` (the seed table names each one)."""
+         return frozenset(self._seed_index)
+@@ -1565,12 +1595,9 @@ class WildcardIndex:
+         star = ('any' if s_name == '*' or (s_type, s_pred) in self.schema_info.subject_wildcard_shapes
+                 else None)
+         itself = self._reads_self_relation(s_pred, s_type, s_name)
+-        if itself and not self._moved_anywhere(s_pred, s_type, o_type, relation):
+-            self._reach = None
+         self._collect_matching((s_type, s_pred, s_name), star, o_type, relation, result,
+                                residues=True)
+         if itself:
+-            self._keep_reach((s_type, s_pred, s_name), star, o_type, relation)
+             self._self_lookup(s_pred, s_type, s_name, result, o_type, relation)
+         return result
+ 
+@@ -1580,20 +1607,6 @@ class WildcardIndex:
+         subject = (node.type, node.predicate, node.name)
+         star = node.wildcard or None
+         self._collect_matching(subject, star, o_type, relation, result, residues=False)
+-        self._keep_reach(subject, star, o_type, relation)
+-
+-    def _keep_reach(self, subject: tuple[str, str, str], star: str | None,
+-                    o_type: str | None, relation: str | None) -> None:
+-        """On ``_read_once``'s private copy, when derived objects of the kind are about to be
+-        checked one by one: keep who the subject's nodes reach, as ``_collect_reachable``
+-        does, so those checks do not each read it. The caller unsets ``_reach`` when there
+-        are no such objects."""
+-        if self._reach is None:
+-            return
+-        s_type, s_pred, s_name = subject
+-        for node_id, in self.idx.session.execute(
+-                self._node_ids_where(s_type, s_pred, s_name, star)).all():
+-            self._reach['from', node_id] = self.idx.lookup_reachable(node_id)
+ 
+     def _derived_of(self, o_type: str | None, relation: str | None) -> list[tuple[str, str]]:
+         return [(t, p) for t, p in self.schema_info.derived_families
+@@ -2180,14 +2193,11 @@ class WildcardIndex:
+     def _collect_reachable(self, node: Node | None, result: LookupResult) -> None:
+         if node is None:
+             return
+-        if self._reach is None and opened(self.idx.session, self.idx.store_id) is None:
+-            # nothing keeps the ids: read what is listed
++        if opened(self.idx.session, self.idx.store_id) is None:
++            # read what is listed
+             self._reached_sets(persisted_id(node), result)
+             return
+-        reachable = self.idx.lookup_reachable(persisted_id(node))
+-        if self._reach is not None:
+-            self._reach['from', persisted_id(node)] = reachable
+-        self._classify_ids(reachable, result)
++        self._classify_ids(self.idx.lookup_reachable(persisted_id(node)), result)
+ 
+     def _reached_sets(self, node_id: int, result: LookupResult) -> None:
+         """``_classify_ids`` of everything the node reaches, leaf families not read at all."""
+diff --git a/tests/test_tk349_lookup_once.py b/tests/test_tk349_lookup_once.py
+index ba78c4d..87e7e0c 100644
+--- a/tests/test_tk349_lookup_once.py
++++ b/tests/test_tk349_lookup_once.py
+@@ -425,25 +425,6 @@ def test_what_is_kept_is_bounded(tmp_path, monkeypatch):
+         assert max(sizes) == 2
+ 
+ 
+-def test_a_bare_name_is_read_from_the_database_beside_a_kept_closure(tmp_path):
+-    """What a lookup keeps is who the SUBJECT's nodes reach. A check of anyone else on the same
+-    object must ask the database, also while something is kept."""
+-    engine = engine_for(tmp_path)
+-    with closing(world(engine, *tree(2), ('add', bare('u5', 'reader', 'page:p0')))) as w:
+-        plan = w.rs.compiled.plans['page', 'view']
+-        leaf = next(spec.predicate for spec in plan.leaves if spec.kind == 'closure')
+-        asked = []
+-
+-        def ask(widx):
+-            res = LookupResult()
+-            widx._collect_reachable(widx._get_concrete('member', 'group', 'g1'), res)
+-            asked.append(len(widx._reach))
+-            asked.append(widx._check_internal('...', 'user', 'u5', leaf, 'page', 'p0'))
+-            return res
+-        w.widx._read_once(ask)
+-        assert asked == [1, True]
+-
+-
+ def test_a_bare_name_is_never_answered_from_the_usersets(tmp_path):
+     """What is kept of "who reaches this node" leaves bare names out, so a check of one must
+     ask the database: answered from there it would be refused, and under ``but not`` allowed."""
+diff --git a/tests/test_tk356_group_reads.py b/tests/test_tk356_group_reads.py
+index c14f754..32fc02f 100644
+--- a/tests/test_tk356_group_reads.py
++++ b/tests/test_tk356_group_reads.py
+@@ -714,10 +714,11 @@ _PROBE = re.compile(r'from zanzibar_reach_out_v2 where subject_id = (\?|%\(\w+\)
+ 
+ 
+ def test_a_moved_key_is_evaluated_and_reads_the_closure_once(engine):
+-    """A cross shape's lookup checks every object of a moved relation, but reads who the group's
+-    node reaches once.
++    """A cross shape's lookup lists every object of a moved relation without a ``check`` of
++    each: not one probe of one pair is sent.
+ 
+-    Sabotage (2026-12-29): ``_keep_reach`` does nothing -- red, ``assert not [...]``, 40 probes."""
++    Sabotage (2026-12-31): the moved relations listed by one ``check`` per object again --
++    red, ``assert not [...]``."""
+     with Session(engine) as s:
+         tuples = [NESTED, T('member', 'group', '1', 'viewer', 'doc', 'd0'),
+                   *(T('member', 'group', '2', 'viewer', 'doc', f'd{n}') for n in range(40))]
+diff --git a/tests/test_tk384_self_sets.py b/tests/test_tk384_self_sets.py
+new file mode 100644
+index 0000000..ffa1c80
+--- /dev/null
++++ b/tests/test_tk384_self_sets.py
+@@ -0,0 +1,373 @@
++"""``lookup`` of a group as the subject works out each moved relation as a SET
++(``graphindex/selfsets.py``), not one ``check`` per object. The dangerous side is a wrong
++ALLOW: an object listed that ``check`` refuses; every answer here is compared with the oracle,
++in both lookup directions and ``check``.
++
++Row: TK-384. Evidence: docs/evidence/tk384-organization-lookup-2026-12-31/README.md. Sabotage
++runs are in the docstrings. With ``ZANZIBAR_TEST_DSN`` set the store worlds live on that server.
++"""
++from __future__ import annotations
++
++import random
++import re
++from collections import Counter
++
++import pytest
++from sqlmodel import Session
++
++import tests.test_tk356_group_reads as g
++import tests.test_tk369_pair_reads as t369
++from tests.dbengine import shared_engine
++from zanzibar.graphindex.selfsets import SelfSets
++from zanzibar.graphindex.wildcard import WildcardIndex
++
++pytestmark = pytest.mark.filterwarnings('ignore')
++
++T = g.T
++
++
++@pytest.fixture
++def engine(tmp_path):
++    e = shared_engine(tmp_path, 'tk384.db')
++    yield e
++    e.dispose()
++
++
++@pytest.fixture
++def taken(monkeypatch):
++    """What the sets did: plan node kinds, recursive components and stored ``T:*`` parents."""
++    seen: Counter = Counter()
++
++    def noted(name, label):
++        real = getattr(SelfSets, name)
++
++        def f(self, *a):
++            seen.update(label(*a))
++            return real(self, *a)
++        monkeypatch.setattr(SelfSets, name, f)
++    noted('_node', lambda t, node: [type(node).__name__])
++    noted('_solve', lambda members: ['solve'])
++    noted('_children', lambda keys, t, rel: ['star parent'] * any(k[2] == '*' for k in keys))
++    return seen
++
++
++def _ask(engine, text, tuples, subject=('member', 'org', '1')):
++    """Every userset subject of the world, every read, against the oracle; the answers of
++    ``lookup`` for ``org:1#member`` as ``(type, name, relation)``."""
++    with Session(engine) as s:
++        w = t369.World(s, (text, frozenset(), tuples))
++        assert sorted(w.stored) == sorted(tuples)
++        seen: Counter = Counter()
++        g._compare_reads(w, w.sets, g._usersets(w), seen)
++        assert seen['check allow'] and seen['check deny'], seen
++        res = w.sets.lookup(*subject)
++        return g._keys(w.sets, res.node_ids, res.implicit_keys)
++
++
++# --------------------------------------------------------------------------- #
++# Each leaf of a plan, over more than one object
++# --------------------------------------------------------------------------- #
++
++_ORG = g._type('org', member='[user]', can_use='member', banned='[user]',
++               ok='can_use but not banned')
++
++#: name -> (schema, tuples, listed for org:1#member, not listed). ``org:1#member`` is in
++#: ``org:1#can_use`` only by being a member of itself, so every one of these moves.
++CASES = {
++    # ``from``: the children of the spaces the group can manage, one of them excluded
++    'children-of-a-set': (
++        g._text(_ORG,
++                g._type('space', org='[org]', admin='[org#member]',
++                        manage='admin and can_use from org'),
++                g._type('page', space='[space]', banned='[user]', locked='[space]',
++                        edit='manage from space but not banned')),
++        [T('...', 'org', '1', 'org', 'space', 's1'), T('...', 'org', '1', 'org', 'space', 's2'),
++         T('member', 'org', '1', 'admin', 'space', 's1'),
++         T('...', 'space', 's1', 'space', 'page', 'p1'),
++         T('...', 'space', 's1', 'space', 'page', 'p2'),
++         T('...', 'space', 's2', 'space', 'page', 'p3'),
++         T('...', 'user', 'u', 'banned', 'page', 'p1')],
++        {('page', 'p1', 'edit'), ('page', 'p2', 'edit'), ('space', 's1', 'manage')},
++        {('page', 'p3', 'edit'), ('space', 's2', 'manage')}),
++    # a granted userset whose own membership is derived
++    'userset-grant': (
++        g._text(_ORG, g._type('doc', blocked='[org#member]', view='[org#ok]',
++                              other='[org#ok] but not blocked')),
++        [T('ok', 'org', '1', 'view', 'doc', '1'), T('ok', 'org', '2', 'view', 'doc', '2'),
++         T('ok', 'org', '1', 'view', 'doc', '3'), T('ok', 'org', '1', 'other', 'doc', '1'),
++         T('member', 'org', '1', 'blocked', 'doc', '1'),
++         T('...', 'user', 'u', 'member', 'org', '2')],
++        {('doc', '1', 'view'), ('doc', '3', 'view')},
++        {('doc', '2', 'view'), ('doc', '1', 'other')}),
++    # a stored ``team:*`` parent beside a parent type whose target is derived (a star on that
++    # type is refused): any instance that holds the target serves
++    'star-parent': (
++        g._text(_ORG, g._type('team', ok='[user, org#can_use]'),
++                g._type('doc', src='[org, team:*]', banned='[user]',
++                        view='ok from src but not banned')),
++        [T('...', 'team', '*', 'src', 'doc', '1'), T('...', 'org', '1', 'src', 'doc', '2'),
++         T('...', 'org', '2', 'src', 'doc', '3'), T('can_use', 'org', '1', 'ok', 'team', 't'),
++         T('...', 'user', 'u', 'member', 'org', '1')],
++        {('doc', '1', 'view'), ('doc', '2', 'view')}, {('doc', '3', 'view')}),
++    # an ordinary target beside a derived one: ``team:t`` holds its own ``ok`` only by being
++    # a member of itself
++    'own-object-of-an-ordinary-target': (
++        g._text(_ORG, g._type('team', member='[user]', ok='member'),
++                g._type('doc', src='[org, team]', banned='[user]',
++                        view='ok from src but not banned')),
++        [T('...', 'team', '1', 'src', 'doc', '1'), T('...', 'team', '2', 'src', 'doc', '2'),
++         T('...', 'user', 'u', 'member', 'team', '1'), T('...', 'user', 'u', 'member', 'team', '2'),
++         T('...', 'user', 'u', 'member', 'org', '1')],
++        {('doc', '1', 'view')}, {('doc', '2', 'view')}),
++    # stored for the group, refused with the rule: it is excluded as a member of ``org:2``
++    'stored-but-refused': (
++        g._text(g._type('org', member='[user, org#any]', any='member'),
++                g._type('doc', blocked='[org#member]',
++                        view='[org#member] but not blocked')),
++        [T('any', 'org', '1', 'member', 'org', '2'), T('member', 'org', '2', 'blocked', 'doc', '1'),
++         T('member', 'org', '1', 'view', 'doc', '1'), T('member', 'org', '1', 'view', 'doc', '2')],
++        {('doc', '2', 'view')}, {('doc', '1', 'view')}),
++    # ``from`` itself, repeatedly, round a data cycle and down a chain
++    'recursive': (
++        g._text(_ORG, g._type('folder', parent='[folder]', banned='[user]',
++                              admin='[org#can_use]',
++                              view='(admin or view from parent) but not banned')),
++        [T('can_use', 'org', '1', 'admin', 'folder', 'a'),
++         T('...', 'folder', 'a', 'parent', 'folder', 'b'),
++         T('...', 'folder', 'b', 'parent', 'folder', 'c'),
++         T('...', 'folder', 'c', 'parent', 'folder', 'd'),
++         T('...', 'folder', 'd', 'parent', 'folder', 'b'),
++         T('...', 'folder', 'x', 'parent', 'folder', 'y'),
++         T('...', 'user', 'u', 'member', 'org', '1')],
++        {('folder', n, 'view') for n in 'abcd'}, {('folder', 'x', 'view'), ('folder', 'y', 'view')}),
++    # the subject's own object read from another one: ``org:1`` is the parent of itself and
++    # of ``org:2``
++    'own-object-as-parent': (
++        g._text(g._type('org', member='[user]', can_use='member', up='[org]',
++                        banned='[user]', ok='can_use but not banned',
++                        below='ok from up but not banned')),
++        [T('...', 'org', '1', 'up', 'org', '1'), T('...', 'org', '1', 'up', 'org', '2'),
++         T('...', 'user', 'u', 'member', 'org', '1'),
++         T('...', 'user', 'u', 'member', 'org', '2')],
++        {('org', '1', 'ok'), ('org', '1', 'below'), ('org', '2', 'below')},
++        {('org', '2', 'ok')}),
++}
++
++
++@pytest.mark.parametrize('case', sorted(CASES))
++def test_each_leaf_over_many_objects(engine, taken, case):
++    """Sabotage (2026-12-31), one at a time on SQLite, then restored; the first line of each
++    ``AssertionError``:
++
++    * no ``T:*`` arm for a ``from`` -- ``star-parent`` alone:
++      ``('lookup', ('can_use', 'org', '1'), ('view', 'doc', '1'), True)``
++    * the own object not decided by ``check`` -- ``own-object-as-parent`` among 6:
++      ``('lookup', ('can_use', 'org', '1'), ('below', 'org', '2'), True)``
++    * a recursive component solved in one round -- ``recursive`` among 5:
++      ``('lookup', ('admin', 'folder', 'a'), ('view', 'folder', 'b'), True)``
++    * ``but not`` ignored -- ``stored-but-refused`` and ``userset-grant``:
++      ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), False)``
++    * ``and`` takes its first side only -- random worlds 0, 2, 3:
++      ``('lookup', ('r1', 'a', '1'), ('r2', 'b', '1'), False)``
++    * a set of an ordinary relation lacks the subject's own object --
++      ``own-object-of-an-ordinary-target`` alone:
++      ``('lookup', ('member', 'team', '1'), ('view', 'doc', '1'), True)``
++    * the seed nodes not read (``wildcard.py::_self_nodes``) -- 6, ``children-of-a-set``:
++      ``('lookup', ('member', 'org', '1'), ('edit', 'page', 'p1'), True)``
++    * every relation read as stored -- all 12 of the module, the same line first
++    * the stored answers of a moved relation kept beside its set -- ``stored-but-refused``
++      alone: ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), False)``"""
++    text, tuples, listed, absent = CASES[case]
++    subject = ('member', 'team' if case == 'own-object-of-an-ordinary-target' else 'org', '1')
++    got = _ask(engine, text, tuples, subject)
++    assert listed <= got and not (absent & got), sorted(got)
++    assert taken, 'no set was worked out'
++    want = {'children-of-a-set': 'PDerivedTTU', 'userset-grant': 'PDerivedUserset',
++            'star-parent': 'star parent', 'recursive': 'solve',
++            'own-object-of-an-ordinary-target': 'PDerivedTTU', 'stored-but-refused': 'PExclusion',
++            'own-object-as-parent': 'PDerivedTTU'}[case]
++    assert taken[want], taken
++
++
++# --------------------------------------------------------------------------- #
++# A stored ``T:*`` parent and a name no tuple mentions
++# --------------------------------------------------------------------------- #
++
++_STAR = g._text(
++    g._type('org', member='[user]', banned='[user]', ok='member but not banned', can='ok'),
++    g._type('team', member='[user]', ok='member', can='ok'),
++    g._type('doc', src='[org, team:*]', banned='[user]',
++            view='(ok from src or can from src) but not banned'))
++
++#: name -> (subject, is ``doc:1#view`` listed). Only ``team:t`` is in a tuple.
++STAR_CASES = {
++    # no instance holds ``ok``: ``team:ghost`` does, but no tuple names it
++    'unmentioned': (('member', 'team', 'ghost'), False),
++    # a ``from`` target itself: a ``team:*`` parent holds every such userset
++    'unmentioned-own-shape': (('ok', 'team', 'ghost'), True),
++    # the subject's own object is the one instance
++    'mentioned': (('member', 'team', 't'), True),
++}
++
++
++@pytest.mark.parametrize('case', sorted(STAR_CASES))
++def test_a_star_parent_counts_only_instances_and_the_own_shape(engine, taken, case):
++    """Sabotage (2027-01-01), one at a time on SQLite, then restored:
++
++    * the star parent added whenever any name holds the target -- ``unmentioned``:
++      ``('lookup', ('member', 'team', 'ghost'), ('view', 'doc', '1'), False)``
++    * no rule for the subject's own shape -- ``unmentioned-own-shape``:
++      SABOTAGE_SHAPE
++    * the subject's own name never an instance -- ``mentioned``:
++      ``('lookup', ('member', 'team', 't'), ('view', 'doc', '1'), True)``"""
++    subject, listed = STAR_CASES[case]
++    tuples = [T('...', 'team', '*', 'src', 'doc', '1'), T('...', 'user', 'u', 'member', 'team', 't')]
++    with Session(engine) as s:
++        w = t369.World(s, (_STAR, frozenset(), tuples))
++        g._compare_reads(w, w.sets, [subject], Counter())
++        res = w.sets.lookup(*subject)
++        got = g._keys(w.sets, res.node_ids, res.implicit_keys)
++    assert (('doc', '1', 'view') in got) is listed, sorted(got)
++    assert taken['PDerivedTTU'], taken
++
++
++def test_an_answer_with_no_node_is_listed(engine, taken):
++    """``view`` of ``doc:1`` holds nobody stored, so it has no node to list by.
++
++    Sabotage (2027-01-01): the names without a node not added to ``implicit_keys``
++    (``wildcard.py::_self_lookup``):
++    ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), True)``"""
++    text = g._text(_ORG, g._type('doc', org='[org]', grp='[org#can_use]',
++                                 view='grp and member from org'))
++    tuples = [T('can_use', 'org', '1', 'grp', 'doc', '1'), T('...', 'org', '1', 'org', 'doc', '1')]
++    with Session(engine) as s:
++        w = t369.World(s, (text, frozenset(), tuples))
++        g._compare_reads(w, w.sets, [('member', 'org', '1')], Counter())
++        res = w.sets.lookup('member', 'org', '1')
++        assert ('doc', '1', 'view') in res.implicit_keys, res.implicit_keys
++    assert taken['PIntersection'], taken
++
++
++# --------------------------------------------------------------------------- #
++# Random worlds: three names, more tuples, recursion through data
++# --------------------------------------------------------------------------- #
++
++def _starred(text: str, r: random.Random) -> str:
++    """Every ``from`` tupleset also takes ``z:*``: ``z`` is a type whose relations are all
++    each written directly and given to ``z#m`` too, beside types whose targets may be derived
++    (refused under a star)."""
++    targets = re.findall(r'(\w+) from [pq]\b', text)
++    types_ = re.findall(r'^type ([abc])$', text, flags=re.M)
++    rels = re.findall(r'^type (\w+)\n  relations\n((?:    define .*\n)+)', text, flags=re.M)
++    plain = []
++    for rel in sorted(set(targets)):
++        of = r.choice(types_)
++        has = re.findall(r'define (r\d)', dict(rels)[of])
++        plain.append(f'    define {rel}: [user, {of}#{r.choice(has)}] or m\n')
++    text = re.sub(r'^(    define [pq]: \[.*)\]$', r'\1, z:*]', text, flags=re.M)
++    return text + 'type z\n  relations\n    define m: [user]\n' + ''.join(plain)
++
++
++def _worlds(seed: int, starred: bool = False):
++    r = random.Random(1000 + seed)
++    while True:
++        text = g._random_schema(r)
++        if starred:
++            if not re.search(r' from [pq]\b', text):
++                continue
++            text = _starred(text, r)
++        ast = g._parse(text)
++        if ast is None or not g._derived(ast) or len(ast) > 15:
++            continue
++        slots = g._slots(ast)
++        yield text, frozenset(), sorted({g._random_tuple(r, slots, ['1', '2', '3'])
++                                         for _ in range(r.choice([8, 16, 24]))})
++
++
++@pytest.mark.parametrize('seed', range(4))
++def test_random_worlds_match_the_oracle(engine, taken, seed):
++    """Sabotage (2026-12-31): see ``test_each_leaf_over_many_objects``."""
++    seen: Counter = Counter()
++    worlds = _worlds(seed)
++    with Session(engine) as s:
++        n = 0
++        while seen['worlds'] < 8:
++            drawn = next(worlds)
++            n += 1
++            try:
++                w = t369.World(s, drawn, src=f'src{n}', sets=f'sets{n}')
++            except ValueError:             # a schema the graph index does not take
++                s.rollback()
++                continue
++            if not w.stored:
++                continue
++            seen['worlds'] += 1
++            g._compare_reads(w, w.sets, g._usersets(w), seen)
++    assert seen['check allow'] >= 100 and seen['check deny'] >= 1000, seen
++    for kind in ('PDerivedTTU', 'PDerivedUserset', 'PClosureLeaf', 'PDerivedComputed', 'solve'):
++        assert taken[kind], (kind, taken)
++
++
++@pytest.mark.parametrize('seed', range(4))
++def test_random_worlds_with_star_parents(engine, taken, seed):
++    """Stored ``T:*`` parents, and beside the names of the tuples a subject named by none.
++
++    Sabotage (2027-01-01), the star parent added whenever any name holds the target:
++    all 4 seeds, and seed 0 says
++    ``('lookup', ('m', 'z', '2'), ('r1', 'a', '3'), False)``"""
++    seen: Counter = Counter()
++    worlds = _worlds(seed, starred=True)
++    with Session(engine) as s:
++        n = 0
++        while seen['worlds'] < 3:
++            drawn = next(worlds)
++            n += 1
++            try:
++                w = t369.World(s, drawn, src=f'src{n}', sets=f'sets{n}')
++            except ValueError:             # a schema the graph index does not take
++                s.rollback()
++                continue
++            ghosts = [(p, t, 'ghost') for t, p in sorted(w.ast)]
++            before = taken['star parent']
++            for subject in ghosts:         # is a stored ``z:*`` parent read at all?
++                w.sets.lookup(*subject)
++            if taken['star parent'] == before:
++                s.rollback()
++                continue
++            seen['worlds'] += 1
++            g._compare_reads(w, w.sets, g._usersets(w) + ghosts, seen)
++    assert seen['check allow'] and seen['check deny'] >= 100, seen
++
++
++# --------------------------------------------------------------------------- #
++# The cost
++# --------------------------------------------------------------------------- #
++
++def test_a_group_lookup_asks_no_check_per_object(engine, monkeypatch):
++    """The checks and statements of a ``lookup`` are the same over 3 pages and over 60.
++
++    Sabotage (2026-12-31): a moved relation listed by one ``check`` per object again --
++    ``assert (8, 35) == (65, 377)`` (checks, statements at 3 and at 60 pages), and every other
++    test of the module red with ``no set was worked out``."""
++    text = CASES['children-of-a-set'][0]
++    cost = {}
++    with Session(engine) as s:
++        for n in (3, 60):
++            tuples = [T('...', 'org', '1', 'org', 'space', 's'),
++                      T('member', 'org', '1', 'admin', 'space', 's'),
++                      *(T('...', 'space', 's', 'space', 'page', f'p{i}') for i in range(n))]
++            w = t369.World(s, (text, frozenset(), sorted(tuples)), src=f'src{n}', sets=f'sets{n}')
++            s.commit()
++            asked, real = [], WildcardIndex.check
++
++            def noted(self, *a, _asked=asked, _real=real):
++                _asked.append(a)
++                return _real(self, *a)
++            with monkeypatch.context() as patch:
++                patch.setattr(WildcardIndex, 'check', noted)
++                got, statements = g._statements(
++                    engine, lambda side=w.sets: side.lookup('member', 'org', '1'))
++            names = g._keys(w.sets, got.node_ids, got.implicit_keys)
++            assert sum(rel == 'edit' for _t, _n, rel in names) == n, sorted(names)
++            cost[n] = (len(asked), statements)
++    assert cost[3] == cost[60], cost
+diff --git a/userdocs/explanation/limits.md b/userdocs/explanation/limits.md
+index 4c202fe..cf678d6 100644
+--- a/userdocs/explanation/limits.md
++++ b/userdocs/explanation/limits.md
+@@ -206,9 +206,11 @@ another relation or object it belongs to. One example is a group type with `any:
+ `member: [user, group#member] but not banned` there is no such answer.) For such a userset shape, and only for the
+ relations it can change:
+ 
+-- {py:meth}`zanzibar.Store.lookup` for that userset runs one `check` per object of those
+-  relations' types that the index holds. That grows with the size of the store and is slow;
+-  filter by `object_type` / `relation`, or run it in the background.
++- {py:meth}`zanzibar.Store.lookup` for that userset works each of those relations out as a
++  whole, from what the userset is granted, instead of reading a stored answer. The time follows
++  the answer and what the group reaches, not the number of objects in the store. Where such a
++  relation is recursive through stored data it takes one round per level, so very deep data is
++  slower than in proportion. Inside a write call it still runs one `check` per object.
+ - {py:meth}`zanzibar.Store.lookup_reverse` on such a relation runs one `check` per userset of
+   that shape that what the object's relation reads is reached by: its grants, its parents and
+   the groups inside those. That follows the object, not the size of the store, except where a

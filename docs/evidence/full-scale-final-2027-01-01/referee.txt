@@ -1,0 +1,165 @@
+run 1798765688317829810 (jira open 1.0 set sqlite): 3077807 tuples in 7.7 s, judged in 22.3 s, largest slice 1862
+  check: 4986 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 300 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5432 right
+  write, after: 2041 right
+  write, before: 2041 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798766525073233640 (jira team 1.0 set sqlite): 714773 tuples in 1.7 s, judged in 22.2 s, largest slice 1050
+  check: 4986 right
+  check, group: 15 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 68 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5573 right
+  write, after: 2041 right
+  write, before: 2041 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798766670809157273 (confluence open 1.0 set sqlite): 3674054 tuples in 10.9 s, judged in 42.1 s, largest slice 2070
+  check: 4946 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5899 right
+  write, after: 2052 right
+  write, before: 2052 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798767772071269457 (confluence open 1.0 set sqlite): 3764214 tuples in 9.6 s, judged in 40.8 s, largest slice 2184
+  check: 4922 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 6733 right
+  write, after: 2052 right
+  write, before: 2052 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798769036998231241 (jira open 1.0 bitmap sqlite): 3077807 tuples in 8.1 s, judged in 21.8 s, largest slice 1862
+  check: 4986 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 300 right, 17 not refereed
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5432 right
+  write, after: 2041 right
+  write, before: 2041 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 17: what can X see: cut by time: the form whose names are sampled was not asked
+run 1798769372571660027 (jira team 1.0 bitmap sqlite): 714773 tuples in 1.8 s, judged in 19.4 s, largest slice 1050
+  check: 4986 right
+  check, group: 15 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 68 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5573 right
+  write, after: 2041 right
+  write, before: 2041 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798769542965263189 (confluence open 1.0 bitmap sqlite): 3674054 tuples in 12.6 s, judged in 71.8 s, largest slice 2070
+  check: 4946 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5899 right
+  write, after: 2052 right
+  write, before: 2052 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+run 1798770115306991784 (confluence open 1.0 bitmap sqlite): 3764214 tuples in 12.7 s, judged in 43.2 s, largest slice 2184
+  check: 4922 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 1600 right, 4 not refereed
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 6733 right
+  write, after: 2052 right
+  write, before: 2052 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 4: what can X see: cut by time: the form whose names are sampled was not asked
+run 1798770908999653333 (jira open 1.0 graph sqlite), which did not end: 3077807 tuples in 10.3 s, judged in 30.0 s, largest slice 1862
+  check: 4986 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 300 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5432 right
+  write: 204 not refereed
+  write, after: 806 right
+  write, before: 806 right
+  gap of a run that a later run of the cell replaces: no answers of the write a big group gets a project, and no reason
+  gap of a run that a later run of the cell replaces: the stage writes left no count of its records
+  gap of a run that a later run of the cell replaces: the run did not end
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 199: write: the record holds no answers of it: after 1 of 200: a call took over 2 s, so it is timed once
+  not refereed, 5: write: the record holds no answers of it
+run 1798774298770165888 (jira open 1.0 graph sqlite): 3077807 tuples in 10.3 s, judged in 0.2 s, largest slice 1862
+  check: 4986 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 300 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5432 right
+  write: 256 not refereed
+  write, after: 635 right
+  write, before: 635 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 53: write: the record holds no answers of it: after 147 of 200: a call took over 2 s, so it is timed once
+  not refereed, 199: write: the record holds no answers of it: after 1 of 200: a call took over 2 s, so it is timed once
+  not refereed, 4: write: the record holds no answers of it: after 1 of 5: a call took over 2 s, so it is timed once
+run 1798783699130990347 (jira team 1.0 graph sqlite): 714773 tuples in 2.4 s, judged in 16.0 s, largest slice 1050
+  check: 4986 right
+  check, group: 15 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 68 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5573 right
+  write: 180 not refereed
+  write, after: 985 right
+  write, before: 985 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 176: write: the record holds no answers of it: after 24 of 200: a call took over 2 s, so it is timed once
+  not refereed, 4: write: the record holds no answers of it: after 1 of 5: a call took over 2 s, so it is timed once
+run 1798784502975345846 (confluence open 1.0 graph sqlite): 3674054 tuples in 12.2 s, judged in 36.3 s, largest slice 2070
+  check: 4946 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 5899 right
+  write: 207 not refereed
+  write, after: 858 right
+  write, before: 858 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 199: write: the record holds no answers of it: after 1 of 200: a call took over 2 s, so it is timed once
+  not refereed, 8: write: the record holds no answers of it: after 1 of 5: a call took over 2 s, so it is timed once
+run 1798786644469871599 (confluence open 1.0 graph sqlite): 3764214 tuples in 9.2 s, judged in 33.6 s, largest slice 2184
+  check: 4922 right
+  check, group: 18 right
+  expand: 100 not refereed
+  what can X see: 2000 right
+  what can X see, group: 120 right
+  what can X see, group, can_view: 20 right
+  who can see Y: 6733 right
+  write: 207 not refereed
+  write, after: 858 right
+  write, before: 858 right
+  not refereed, 100: expand: the record holds a digest of the answer only
+  not refereed, 199: write: the record holds no answers of it: after 1 of 200: a call took over 2 s, so it is timed once
+  not refereed, 8: write: the record holds no answers of it: after 1 of 5: a call took over 2 s, so it is timed once
+total: 202566 right, 0 WRONG ALLOW, 0 WRONG DENY, 2375 not refereed

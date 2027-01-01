@@ -1,0 +1,15 @@
+diff --git a/src/zanzibar/graphindex/selfsets.py b/src/zanzibar/graphindex/selfsets.py
+index c7e8a12..7d81a76 100644
+--- a/src/zanzibar/graphindex/selfsets.py
++++ b/src/zanzibar/graphindex/selfsets.py
+@@ -126,7 +126,9 @@ class SelfSets:
+         for pt in node.parent_types:
+             held = self.objects(pt, node.target_rel)
+             keys += [('...', pt, y, '') for y in held]
+-            if held:
++            if held and (pt != self.s_type or held != {self.s_name}
++                         or node.target_rel == self.s_pred
++                         or self.s_name in self.widx._entity_names(pt)):
+                 keys.append(('...', pt, '*', 'any'))
+         return self._children(keys, t, node.tupleset_rel)
+ 
