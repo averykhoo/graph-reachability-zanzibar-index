@@ -9,6 +9,7 @@ runs are in the docstrings. With ``ZANZIBAR_TEST_DSN`` set the store worlds live
 from __future__ import annotations
 
 import random
+import re
 from collections import Counter
 
 import pytest
@@ -189,15 +190,94 @@ def test_each_leaf_over_many_objects(engine, taken, case):
 
 
 # --------------------------------------------------------------------------- #
+# A stored ``T:*`` parent and a name no tuple mentions
+# --------------------------------------------------------------------------- #
+
+_STAR = g._text(
+    g._type('org', member='[user]', banned='[user]', ok='member but not banned', can='ok'),
+    g._type('team', member='[user]', ok='member', can='ok'),
+    g._type('doc', src='[org, team:*]', banned='[user]',
+            view='(ok from src or can from src) but not banned'))
+
+#: name -> (subject, is ``doc:1#view`` listed). Only ``team:t`` is in a tuple.
+STAR_CASES = {
+    # no instance holds ``ok``: ``team:ghost`` does, but no tuple names it
+    'unmentioned': (('member', 'team', 'ghost'), False),
+    # a ``from`` target itself: a ``team:*`` parent holds every such userset
+    'unmentioned-own-shape': (('ok', 'team', 'ghost'), True),
+    # the subject's own object is the one instance
+    'mentioned': (('member', 'team', 't'), True),
+}
+
+
+@pytest.mark.parametrize('case', sorted(STAR_CASES))
+def test_a_star_parent_counts_only_instances_and_the_own_shape(engine, taken, case):
+    """Sabotage (2027-01-01), one at a time on SQLite, then restored:
+
+    * the star parent added whenever any name holds the target -- ``unmentioned``:
+      ``('lookup', ('member', 'team', 'ghost'), ('view', 'doc', '1'), False)``
+    * no rule for the subject's own shape -- ``unmentioned-own-shape``:
+      SABOTAGE_SHAPE
+    * the subject's own name never an instance -- ``mentioned``:
+      ``('lookup', ('member', 'team', 't'), ('view', 'doc', '1'), True)``"""
+    subject, listed = STAR_CASES[case]
+    tuples = [T('...', 'team', '*', 'src', 'doc', '1'), T('...', 'user', 'u', 'member', 'team', 't')]
+    with Session(engine) as s:
+        w = t369.World(s, (_STAR, frozenset(), tuples))
+        g._compare_reads(w, w.sets, [subject], Counter())
+        res = w.sets.lookup(*subject)
+        got = g._keys(w.sets, res.node_ids, res.implicit_keys)
+    assert (('doc', '1', 'view') in got) is listed, sorted(got)
+    assert taken['PDerivedTTU'], taken
+
+
+def test_an_answer_with_no_node_is_listed(engine, taken):
+    """``view`` of ``doc:1`` holds nobody stored, so it has no node to list by.
+
+    Sabotage (2027-01-01): the names without a node not added to ``implicit_keys``
+    (``wildcard.py::_self_lookup``):
+    ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), True)``"""
+    text = g._text(_ORG, g._type('doc', org='[org]', grp='[org#can_use]',
+                                 view='grp and member from org'))
+    tuples = [T('can_use', 'org', '1', 'grp', 'doc', '1'), T('...', 'org', '1', 'org', 'doc', '1')]
+    with Session(engine) as s:
+        w = t369.World(s, (text, frozenset(), tuples))
+        g._compare_reads(w, w.sets, [('member', 'org', '1')], Counter())
+        res = w.sets.lookup('member', 'org', '1')
+        assert ('doc', '1', 'view') in res.implicit_keys, res.implicit_keys
+    assert taken['PIntersection'], taken
+
+
+# --------------------------------------------------------------------------- #
 # Random worlds: three names, more tuples, recursion through data
 # --------------------------------------------------------------------------- #
 
-def _worlds(seed: int):
+def _starred(text: str, r: random.Random) -> str:
+    """Every ``from`` tupleset also takes ``z:*``: ``z`` is a type whose relations are all
+    each written directly and given to ``z#m`` too, beside types whose targets may be derived
+    (refused under a star)."""
+    targets = re.findall(r'(\w+) from [pq]\b', text)
+    types_ = re.findall(r'^type ([abc])$', text, flags=re.M)
+    rels = re.findall(r'^type (\w+)\n  relations\n((?:    define .*\n)+)', text, flags=re.M)
+    plain = []
+    for rel in sorted(set(targets)):
+        of = r.choice(types_)
+        has = re.findall(r'define (r\d)', dict(rels)[of])
+        plain.append(f'    define {rel}: [user, {of}#{r.choice(has)}] or m\n')
+    text = re.sub(r'^(    define [pq]: \[.*)\]$', r'\1, z:*]', text, flags=re.M)
+    return text + 'type z\n  relations\n    define m: [user]\n' + ''.join(plain)
+
+
+def _worlds(seed: int, starred: bool = False):
     r = random.Random(1000 + seed)
     while True:
         text = g._random_schema(r)
+        if starred:
+            if not re.search(r' from [pq]\b', text):
+                continue
+            text = _starred(text, r)
         ast = g._parse(text)
-        if ast is None or not g._derived(ast) or len(ast) > 11:
+        if ast is None or not g._derived(ast) or len(ast) > 15:
             continue
         slots = g._slots(ast)
         yield text, frozenset(), sorted({g._random_tuple(r, slots, ['1', '2', '3'])
@@ -226,6 +306,37 @@ def test_random_worlds_match_the_oracle(engine, taken, seed):
     assert seen['check allow'] >= 100 and seen['check deny'] >= 1000, seen
     for kind in ('PDerivedTTU', 'PDerivedUserset', 'PClosureLeaf', 'PDerivedComputed', 'solve'):
         assert taken[kind], (kind, taken)
+
+
+@pytest.mark.parametrize('seed', range(4))
+def test_random_worlds_with_star_parents(engine, taken, seed):
+    """Stored ``T:*`` parents, and beside the names of the tuples a subject named by none.
+
+    Sabotage (2027-01-01), the star parent added whenever any name holds the target:
+    all 4 seeds, and seed 0 says
+    ``('lookup', ('m', 'z', '2'), ('r1', 'a', '3'), False)``"""
+    seen: Counter = Counter()
+    worlds = _worlds(seed, starred=True)
+    with Session(engine) as s:
+        n = 0
+        while seen['worlds'] < 3:
+            drawn = next(worlds)
+            n += 1
+            try:
+                w = t369.World(s, drawn, src=f'src{n}', sets=f'sets{n}')
+            except ValueError:             # a schema the graph index does not take
+                s.rollback()
+                continue
+            ghosts = [(p, t, 'ghost') for t, p in sorted(w.ast)]
+            before = taken['star parent']
+            for subject in ghosts:         # is a stored ``z:*`` parent read at all?
+                w.sets.lookup(*subject)
+            if taken['star parent'] == before:
+                s.rollback()
+                continue
+            seen['worlds'] += 1
+            g._compare_reads(w, w.sets, g._usersets(w) + ghosts, seen)
+    assert seen['check allow'] and seen['check deny'] >= 100, seen
 
 
 # --------------------------------------------------------------------------- #

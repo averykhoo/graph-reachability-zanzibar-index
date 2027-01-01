@@ -41,6 +41,7 @@ class SelfSets:
         self._own: dict[Key, bool] = {}
         self._mine: BitMap | None = None                    # ids the subject reaches
         self._granted: BitMap | None = None                 # ids the residues give it
+        self._mentioned: bool | None = None                 # a tuple names its own object
 
     def objects(self, t: str, rel: str) -> set[str]:
         """The names of the ``t`` objects the subject has ``rel`` on, its own among them where
@@ -120,15 +121,29 @@ class SelfSets:
             held = self.objects(st, sp)
             return self._children([(sp, st, x, '') for x in held], t, node.predicate)
         # ``target from tupleset``: the children of the parents that hold the target (the
-        # subject's own ``T:x`` among them where it is that userset). A stored ``T:*`` parent
-        # holds it when any instance does.
+        # subject's own ``T:x`` among them where it is that userset).
         keys: list[NodeKey] = []
         for pt in node.parent_types:
             held = self.objects(pt, node.target_rel)
             keys += [('...', pt, y, '') for y in held]
-            if held:
+            if self._star_holds(pt, node.target_rel, held):
                 keys.append(('...', pt, '*', 'any'))
         return self._children(keys, t, node.tupleset_rel)
+
+    def _star_holds(self, pt: str, target: str, held: set[str]) -> bool:
+        """Does a stored ``pt:*`` parent hold ``target``, whose holders are ``held``? As
+        ``check`` has it (``_EvalContext.ttu_check``): always for a userset of the subject's
+        own shape, else only through an instance, a name that has a node. The subject's own
+        name can be in ``held`` and have none; every other name was read from a node."""
+        if (pt, target) == (self.s_type, self.s_pred):
+            return True
+        if pt != self.s_type or self.s_name not in held:
+            return bool(held)
+        if len(held) > 1:
+            return True
+        if self._mentioned is None:                         # one query, however often asked
+            self._mentioned = bool(self.widx._entity_nodes(pt, self.s_name))
+        return self._mentioned
 
     # -- the rows --
 

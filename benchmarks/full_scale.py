@@ -43,6 +43,7 @@ import warnings
 import zlib
 from pathlib import Path
 
+from pyroaring import BitMap
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
@@ -741,6 +742,21 @@ def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, 
          near=[f'{prefix}{i}' for i in close], said={f'{prefix}{i}': listed(i) for i in some})
 
 
+def sampled_organization(emit, seed: int, ask: list, got, prefix: str, obj: str, count: int) -> None:
+    """For ``benchmarks/oracle_referee.py``: the answer to ``ORGANIZATION`` by (type, relation). ``can_view`` of
+    ``obj`` is sampled listed and not, like a person's; of every other relation, listed names only."""
+    listed: dict = {}
+    for t, name, relation in got.keys:
+        listed.setdefault((t, relation), []).append(name)
+    mine = BitMap(OWN + int(x[len(prefix):]) for x in listed.pop((obj, 'can_view'), ()))
+    held = argparse.Namespace(covers_all=False, bitmap=lambda: mine)
+    sampled_names(emit, seed, ORGANIZATION, [*ask, 'can_view', obj, None], prefix, count, held, 50)
+    for (t, relation), names in sorted(listed.items()):
+        r = random.Random(f'{seed} {t} {relation}')
+        emit('sampled', op=ORGANIZATION, ask=[*ask, relation, t, None], k=20, listed=len(names), unlisted=0, strange=0,
+             near=[], said=dict.fromkeys(r.sample(sorted(names), min(20, len(names))), True))
+
+
 # ---------------------------------------------------------------------------
 # The stages, each in a process of its own
 # ---------------------------------------------------------------------------
@@ -1283,6 +1299,7 @@ class Stage:
             keep()
             who = lambda q: q[1]  # noqa: E731
             kept: dict = {}                     # the timed answers in the app's numbers, for the referees
+            organizations: dict = {}            # and the answers to ORGANIZATION
 
             def see(q, numbers=None):
                 got = e.can_see(q[1], self.obj, numbers)
@@ -1290,7 +1307,11 @@ class Stage:
                     kept[q[1]] = got
                 return got
             if getattr(a, 'world', None) == 'confluence':   # one group as the subject: everybody licensed
-                self.ask(ORGANIZATION, [('organization', 'org1')], lambda q: e.organization_sees(q[1]), expand_answer,
+
+                def organization(q):
+                    organizations[q[1]] = e.organization_sees(q[1])
+                    return organizations[q[1]]
+                self.ask(ORGANIZATION, [('organization', 'org1')], organization, expand_answer,
                          lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=who)
                 keep()
             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
@@ -1328,6 +1349,8 @@ class Stage:
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
                 self.expect([OWN + i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
+            for name, got in organizations.items():
+                sampled_organization(self.emit, a.seed, ['member', 'organization', name], got, self.prefix, self.obj, qs['objects'])
             self.at('referee ghost0')
             nobody = e.can_see('ghost0', self.obj, ids).bitmap()
             refereed = 1                        # lookups made again here: the nobody
