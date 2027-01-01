@@ -26,3 +26,5 @@ The benchmark data grants Add restrictions, Delete restrictions and Add blog to 
 - docs/tk323-dc-fixtures-build-2026-12-06.md, section 2
 
 ## Log
+
+- 2026-12-26a (claude-code/cloud): Owner, 2027-01-01 (verbatim), DEC-51: "Make a task to make the permissions more complete but you can add a note that this is probably as far as the graph engine gets and for full scale the roaring engine is probably the way to go instead, no rush to get this done". So: model all nine missing permissions, and restrictions on blog posts. No rush, stays LATER. Measure it at full size on the set and roaring engines; the graph index is not expected to hold it there, but must still answer the same on small stores.
