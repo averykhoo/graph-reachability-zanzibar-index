@@ -91,6 +91,23 @@ def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
             for i in _ids_of(pairsets.decode_bits(body, layout), chunk << layout.out_bits)]
 
 
+def objects_of_each(session: Session, store_id: str, subject_ids: Sequence[int]
+                    ) -> dict[int, BitMap]:
+    """``objects_of`` for many subjects, in one statement for ``IDS_PER_STATEMENT`` of them;
+    every subject asked for has an entry."""
+    layout = pairsets.LAYOUT
+    out = _tables()[0]
+    found: dict[int, BitMap] = {s: BitMap() for s in subject_ids}
+    for i in range(0, len(subject_ids), IDS_PER_STATEMENT):
+        rows = _run(session, store_id,
+                    f'select 0, subject_id, chunk, body from {out} where subject_id in :ids '
+                    f'and {_own(out + ".subject_id")}',
+                    expanding=('ids',), ids=list(subject_ids[i:i + IDS_PER_STATEMENT]))
+        for _, subject_id, chunk, body in rows:
+            _add_bits(found[subject_id], chunk, body)
+    return found
+
+
 def _in_rows(session: Session, store_id: str, object_ids: Sequence[int]
              ) -> Iterator[tuple[int, int, pairsets.InRow]]:
     layout = pairsets.LAYOUT

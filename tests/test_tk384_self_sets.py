@@ -217,7 +217,7 @@ def test_a_star_parent_counts_only_instances_and_the_own_shape(engine, taken, ca
     * the star parent added whenever any name holds the target -- ``unmentioned``:
       ``('lookup', ('member', 'team', 'ghost'), ('view', 'doc', '1'), False)``
     * no rule for the subject's own shape -- ``unmentioned-own-shape``:
-      SABOTAGE_SHAPE
+      ``('lookup', ('ok', 'team', 'ghost'), ('view', 'doc', '1'), True)``
     * the subject's own name never an instance -- ``mentioned``:
       ``('lookup', ('member', 'team', 't'), ('view', 'doc', '1'), True)``"""
     subject, listed = STAR_CASES[case]
@@ -370,4 +370,25 @@ def test_a_group_lookup_asks_no_check_per_object(engine, monkeypatch):
             names = g._keys(w.sets, got.node_ids, got.implicit_keys)
             assert sum(rel == 'edit' for _t, _n, rel in names) == n, sorted(names)
             cost[n] = (len(asked), statements)
+    assert cost[3] == cost[60], cost
+
+
+def test_the_statements_do_not_grow_with_the_parents_held(engine):
+    """The closures of the parents held are read together: 3 spaces and 60 cost the same.
+
+    Sabotage (2027-01-01): one closure read per parent again (``SelfSets._reached``):
+    SABOTAGE_BATCH"""
+    text = CASES['children-of-a-set'][0]
+    cost = {}
+    with Session(engine) as s:
+        for n in (3, 60):
+            tuples = [T('...', 'org', '1', 'org', 'space', f's{i}') for i in range(n)]
+            tuples += [T('member', 'org', '1', 'admin', 'space', f's{i}') for i in range(n)]
+            tuples += [T('...', 'space', f's{i}', 'space', 'page', f'p{i}') for i in range(n)]
+            w = t369.World(s, (text, frozenset(), sorted(tuples)), src=f'src{n}', sets=f'sets{n}')
+            s.commit()
+            got, cost[n] = g._statements(
+                engine, lambda side=w.sets: side.lookup('member', 'org', '1'))
+            names = g._keys(w.sets, got.node_ids, got.implicit_keys)
+            assert sum(rel == 'edit' for _t, _n, rel in names) == n, sorted(names)
     assert cost[3] == cost[60], cost

@@ -1,6 +1,27 @@
 # TK-384: what `organization#member` sees, worked out as sets at read time
 
-FROZEN 2026-12-31 (session 2026-12-26a): the measurement and the decision as made that day.
+ACTIVE-PLAN (NOT merged). **Correction, 2027-01-01**, after `verifier/report.md`; `unmerged.patch` is superseded by
+the branch `wt/tk384`. Runs on SQLite only.
+
+* **Wrong ALLOW, fixed** (finding 1): a stored `T:*` parent counted the subject's own name although no tuple mentions
+  it. `selfsets.py::SelfSets._star_holds` applies the rule of `processor.py::_EvalContext.ttu_check` and of
+  `tests/oracle.py`. `verifier/ghost.py`: `lookup`, `check`, oracle and set engine now agree. Pinned by
+  `test_a_star_parent_counts_only_instances_and_the_own_shape` and `test_random_worlds_with_star_parents`.
+* **Test gap, closed** (finding 3 of the report): `test_an_answer_with_no_node_is_listed` goes red when the names
+  without a node are not added to `implicit_keys`.
+* **Statements** (finding 2 of the report): the closures of the parents held are read together
+  (`pairreads.py::objects_of_each`). 1,000 spaces: 34 statements (the report had 1,032 before; **measured**).
+  A recursive relation still takes statements for every level, since each round needs the one before it
+  (**reasoned**; the report's chain of 200 levels was not re-measured).
+* **Benchmark referee** (finding 4): the row's answers are now sampled for `oracle_referee.py`. A planted wrong
+  ALLOW (`page#can_view`, and another relation) and a planted wrong DENY (another relation) each made it exit 1.
+  Only `page#can_view` has unlisted names sampled, so a missing answer of another relation is not seen. In the small
+  sites tried the organization sees no page, so a wrong DENY on `page#can_view` could not be planted.
+* **Campaigns again** (`verifier/camp.py`, `camp2.py`, by the fixing agent, not an independent verifier): 130 and 40
+  worlds, 0 differences. `camp.py --ops` stops on a transaction error of its own harness; `camp2.py` covers writes.
+* The times under **After** were measured before these changes and were not measured again.
+
+Below: the measurement and the decision as made on 2026-12-31, corrected only by the note above.
 
 Labels: **measured** (run, numbers literal), **reasoned** (argued, not run), **not verified**.
 Base `80e5114`. Confluence world of `benchmarks/atlassian_scale_gen.py`, `restricted_share=0.05`, 1,000 users,

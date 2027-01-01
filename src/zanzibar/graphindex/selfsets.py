@@ -11,6 +11,7 @@ for ``(type, relation)`` holds exactly the names ``n`` for which the reflexive `
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from typing import TYPE_CHECKING
 
 from pyroaring import BitMap
@@ -37,7 +38,7 @@ class SelfSets:
         self.compiled = widx._read_processor().compiled
         self.session, self.store = widx.idx.session, widx.idx.store_id
         self._sets: dict[Key, set[str]] = {}
-        self._reach: dict[int, set[int]] = {}
+        self._reach: dict[int, BitMap] = {}
         self._own: dict[Key, bool] = {}
         self._mine: BitMap | None = None                    # ids the subject reaches
         self._granted: BitMap | None = None                 # ids the residues give it
@@ -147,11 +148,13 @@ class SelfSets:
 
     # -- the rows --
 
-    def _reached(self, node_id: int) -> set[int]:
-        got = self._reach.get(node_id)
-        if got is None:
-            got = self._reach[node_id] = self.widx.idx.lookup_reachable(node_id)
-        return got
+    def _reached(self, node_ids: Iterable[int]) -> BitMap:
+        """What any of these nodes reaches. Those not read before are read together."""
+        want = list(node_ids)
+        new = sorted({i for i in want if i not in self._reach})
+        if new:
+            self._reach.update(pairreads.objects_of_each(self.session, self.store, new))
+        return BitMap().union(*(self._reach[i] for i in want))
 
     def _names(self, ids: BitMap, t: str, rel: str) -> set[str]:
         """The names of those ``ids`` that are concrete ``(t, rel)`` nodes."""
@@ -169,9 +172,7 @@ class SelfSets:
         and for a tupleset, the objects that hold one of them in a stored tuple."""
         if not parents:
             return set()
-        ids = BitMap()
-        for node_id in self.widx.idx.resolve_node_ids(parents).values():
-            ids.update(self._reached(node_id))
+        ids = self._reached(self.widx.idx.resolve_node_ids(parents).values())
         return self._names(ids, t, rel)
 
     def _closure(self, t: str, rel: str) -> set[str]:
@@ -179,9 +180,8 @@ class SelfSets:
         ``WildcardIndex._check_internal``), and its own object if the self-relation puts it
         there."""
         if self._mine is None:
-            self._mine = BitMap()
-            for node_id in self.widx._self_nodes(self.s_pred, self.s_type, self.s_name):
-                self._mine.update(self._reached(node_id))
+            self._mine = self._reached(
+                self.widx._self_nodes(self.s_pred, self.s_type, self.s_name))
         out = self._names(self._mine, t, rel)
         if t == self.s_type and rel in self.widx._seed_index.get((self.s_type, self.s_pred), ()):
             out = out | {self.s_name}
