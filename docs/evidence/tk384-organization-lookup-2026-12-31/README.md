@@ -19,6 +19,10 @@ the branch `wt/tk384`. Runs on SQLite only.
   sites tried the organization sees no page, so a wrong DENY on `page#can_view` could not be planted.
 * **Campaigns again** (`verifier/camp.py`, `camp2.py`, by the fixing agent, not an independent verifier): 130 and 40
   worlds, 0 differences. `camp.py --ops` stops on a transaction error of its own harness; `camp2.py` covers writes.
+* **Independent verification** at `bb80377`, `verifier2/report.md` (`camp3.py`, `hand.py` beside it): no wrong answer
+  found; GO AFTER FIXES, tests only. The shapes it named are pinned by `test_one_line_of_the_sets_decides` and
+  `test_parents_past_one_batch_are_all_read`, and the benchmark row by
+  `tests/test_tk362_oracle_referee.py::test_the_organization_row_is_refereed_by_sampled_organization`.
 * The times under **After** were measured before these changes and were not measured again.
 
 Below: the measurement and the decision as made on 2026-12-31, corrected only by the note above.

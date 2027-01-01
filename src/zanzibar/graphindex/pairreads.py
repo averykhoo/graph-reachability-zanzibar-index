@@ -95,7 +95,6 @@ def objects_of_each(session: Session, store_id: str, subject_ids: Sequence[int]
                     ) -> dict[int, BitMap]:
     """``objects_of`` for many subjects, in one statement for ``IDS_PER_STATEMENT`` of them;
     every subject asked for has an entry."""
-    layout = pairsets.LAYOUT
     out = _tables()[0]
     found: dict[int, BitMap] = {s: BitMap() for s in subject_ids}
     for i in range(0, len(subject_ids), IDS_PER_STATEMENT):

@@ -18,6 +18,7 @@ from sqlmodel import Session
 import tests.test_tk356_group_reads as g
 import tests.test_tk369_pair_reads as t369
 from tests.dbengine import shared_engine
+from zanzibar.graphindex import pairreads
 from zanzibar.graphindex.selfsets import SelfSets
 from zanzibar.graphindex.wildcard import WildcardIndex
 
@@ -231,6 +232,82 @@ def test_a_star_parent_counts_only_instances_and_the_own_shape(engine, taken, ca
     assert taken['PDerivedTTU'], taken
 
 
+#: name -> (schema, tuples, subject, (object, listed) ...): shapes where one line of the sets
+#: decides alone
+PINS = {
+    # ``org:1#member`` is stored in ``ok`` of ``org:1`` and refused there (it is its own ``can``)
+    'own-object-stored-but-refused': (
+        g._text(g._type('org', member='[user]', can='member', ok='[user, org#member] but not can'),
+                g._type('doc', up='[org]', banned='[user]', view='ok from up but not banned')),
+        [T('member', 'org', '1', 'ok', 'org', '1'), T('...', 'org', '1', 'up', 'doc', '1'),
+         T('member', 'org', '1', 'ok', 'org', '2'), T('...', 'org', '2', 'up', 'doc', '2')],
+        ('member', 'org', '1'), {('doc', '1'): False, ('doc', '2'): True}),
+    # the subject is named by no tuple, and ANOTHER instance holds the target beside it
+    'another-instance-holds-the-target': (
+        g._text(g._type('org', a='[user]', n='[user]', b='a but not n'),
+                g._type('team', a='[user]', b='[user, team:*#a] or a'),
+                g._type('doc', src='[org, team:*]', banned='[user]',
+                        view='b from src but not banned')),
+        [T('a', 'team', '*', 'b', 'team', 't2'), T('...', 'team', '*', 'src', 'doc', '1')],
+        ('a', 'team', 'ghost'), {('doc', '1'): True}),
+    # ``team:*#a`` reaches an unmentioned ``team:ghost#a`` only through its own shape
+    'star-of-the-own-shape': (
+        g._text(g._type('team', a='[user]', b='a'),
+                g._type('doc', src='[doc]', grp='[team:*#a]', x='[team#b]', banned='[user]',
+                        view='(grp or x) but not banned')),
+        [T('a', 'team', '*', 'grp', 'doc', '1')],
+        ('a', 'team', 'ghost'), {('doc', '1'): True}),
+}
+
+
+@pytest.mark.parametrize('case', sorted(PINS))
+def test_one_line_of_the_sets_decides(engine, taken, case):
+    """Sabotage (2027-01-01), one at a time on SQLite (``selfsets.py``, ``wildcard.py``),
+    then restored:
+
+    * ``_patched`` never takes the subject's own name out -- ``own-object-stored-but-refused``:
+      ``('lookup', ('member', 'org', '1'), ('view', 'doc', '1'), False)``
+    * ``_star_holds`` without ``len(held) > 1`` -- ``another-instance-holds-the-target``:
+      ``('lookup', ('a', 'team', 'ghost'), ('view', 'doc', '1'), True)``
+    * ``_self_nodes`` without the ``w_any`` of the subject's shape --
+      ``star-of-the-own-shape``:
+      the same line, and ``another-instance-holds-the-target`` too"""
+    text, tuples, subject, objects = PINS[case]
+    with Session(engine) as s:
+        w = t369.World(s, (text, frozenset(), tuples))
+        g._compare_reads(w, w.sets, [subject], Counter())
+        res = w.sets.lookup(*subject)
+        got = g._keys(w.sets, res.node_ids, res.implicit_keys)
+    assert {o: (*o, 'view') in got for o in objects} == objects, sorted(got)
+    assert taken['PExclusion'], taken
+
+
+def test_parents_past_one_batch_are_all_read(engine, monkeypatch):
+    """More parents held than one statement of ``pairreads.objects_of_each`` names (the batch
+    made 2 here).
+
+    Sabotage (2027-01-01), only its first batch read:
+    ``assert {'p5', 'p6'} == {'p0', 'p1', ...4', 'p5', ...}``"""
+    text = CASES['children-of-a-set'][0]
+    spaces = range(7)
+    tuples = [T('...', 'org', '1', 'org', 'space', f's{i}') for i in spaces]
+    tuples += [T('member', 'org', '1', 'admin', 'space', f's{i}') for i in spaces]
+    tuples += [T('...', 'space', f's{i}', 'space', 'page', f'p{i}') for i in spaces]
+    sizes, real = [], pairreads.objects_of_each
+
+    def noted(session, store_id, ids):
+        sizes.append(len(ids))
+        return real(session, store_id, ids)
+    with Session(engine) as s:
+        w = t369.World(s, (text, frozenset(), sorted(tuples)))
+        monkeypatch.setattr(pairreads, 'IDS_PER_STATEMENT', 2)
+        monkeypatch.setattr(pairreads, 'objects_of_each', noted)
+        res = w.sets.lookup('member', 'org', '1')
+        names = g._keys(w.sets, res.node_ids, res.implicit_keys)
+    assert {n for t, n, rel in names if rel == 'edit'} == {f'p{i}' for i in spaces}, sorted(names)
+    assert max(sizes) > 2, sizes
+
+
 def test_an_answer_with_no_node_is_listed(engine, taken):
     """``view`` of ``doc:1`` holds nobody stored, so it has no node to list by.
 
@@ -377,7 +454,7 @@ def test_the_statements_do_not_grow_with_the_parents_held(engine):
     """The closures of the parents held are read together: 3 spaces and 60 cost the same.
 
     Sabotage (2027-01-01): one closure read per parent again (``SelfSets._reached``):
-    SABOTAGE_BATCH"""
+    ``AssertionError: {3: 27, 60: 84}``"""
     text = CASES['children-of-a-set'][0]
     cost = {}
     with Session(engine) as s:

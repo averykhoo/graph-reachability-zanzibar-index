@@ -288,6 +288,45 @@ def test_a_wrong_name_in_a_lookup_is_named(records, tmp_path, op, listed):
     assert (rc, source, verdict) == (1, op, ref.DENY if listed else ref.ALLOW) and name in question
 
 
+@pytest.fixture(scope='module')
+def organization_records(tmp_path_factory):
+    """As ``records``, of the Confluence world: the one with ``full_scale.ORGANIZATION``."""
+    where = tmp_path_factory.mktemp('tk384')
+    out = where / 'out.jsonl'
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(fs, 'LOCK', where / 'lock')
+        m.setattr(sys, 'argv', ['bench', '--mode', 'full', '--world', 'confluence', '--backend', 'bitmap', '--scale', '0.0002', '--users', '30',
+                                '--restricted-share', '0.05', '--out', str(out), '--dbdir', str(where / 'db'), '--checks', '60',
+                                '--check-rounds', '1', '--lookup-reps', '1', '--reverses', '6', '--write-reps', '2', '--wide-reps', '1',
+                                '--opens', '0', '--no-throughput', '--slow-s', '600', '--least', '0.05', '--free-floor-mb', '1',
+                                '--disk-floor-mb', '1'])
+        assert bench.main() == 0
+    return fs.read_records(out)
+
+
+def test_the_organization_row_is_refereed_by_sampled_organization(organization_records, tmp_path):
+    """The row ``what can an organization see`` (``full_scale.sampled_organization``) is judged by
+    the referee, and a planted wrong name, either way, is named.
+
+    Sabotage (2027-01-01), no sample emitted for the row:
+    ``assert 2 == 0`` (the referee's exit; its first line says ``not refereed``). The same with
+    ``ORGANIZATION`` left out of the ops ``oracle_referee.claims`` reads as lookups."""
+    op = fs.ORGANIZATION
+    rc, last, odd = refereed(organization_records, tmp_path)
+    assert rc == 0, odd[:5]
+    assert last['counts'].get(f'{op}: right', 0) >= 10, last['counts']
+
+    samples = [i for i, r in enumerate(organization_records) if r['phase'] == 'sampled' and r['op'] == op]
+    view = next(i for i in samples if organization_records[i]['ask'][3] == 'can_view')
+    other, name = next((i, n) for i in samples if i != view for n, x in organization_records[i]['said'].items() if x)
+    for i, planted, said, verdict in ((view, 'PG999999', True, ref.ALLOW), (other, name, False, ref.DENY)):
+        recs = copy.deepcopy(organization_records)
+        recs[i]['said'][planted] = said
+        rc, _, odd = refereed(recs, tmp_path)
+        (source, got, question), = wrongs(odd)
+        assert (rc, source, got) == (1, op, verdict) and planted in question
+
+
 def test_a_flipped_check_and_a_flipped_write_answer_are_named(records, tmp_path):
     recs = copy.deepcopy(records)
     answers = next(r for r in recs if r['phase'] == 'op' and r['op'] == 'check, allowed')['answers']
