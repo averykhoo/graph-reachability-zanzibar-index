@@ -1,0 +1,5 @@
+perm_view: 23.7 CPU s, 584,824 pairs {'blogpost#can_view': 5120, 'page#can_view': 579704}
+perm_add_page: 22.8 CPU s, 579,201 pairs {'page#can_edit': 579201}
+perm_add_restrictions: 36.9 CPU s, 1,253,826 pairs {'page#can_add_restrictions': 626913, 'page#can_manage_restrictions': 626913}
+perm_delete_restrictions: 25.6 CPU s, 626,913 pairs {'page#can_remove_restrictions': 626913}
+all: 3,048,228
