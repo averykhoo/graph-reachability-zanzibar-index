@@ -1,0 +1,8 @@
+ok   every cell finished (list.log)
+ok   the report was written
+ok   the referee found nothing wrong and nothing missing (referee.log)
+ok   the report has a summary
+ok   no gap in the summary
+ok   no timed call was cut
+ok   no stage was stopped
+ok   no cell ended on a time limit
