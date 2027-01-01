@@ -1,7 +1,7 @@
 # Full-scale run of the three engines (TK-376), SQLite
 
 ACTIVE-PLAN for TK-376: the run is complete and refereed; still to come are the two Confluence graph cells again after
-TK-384, and the extra graph cells with a 1 GB SQLite cache (running since 2027-01-01T08:05Z).
+TK-384.
 
 Code under test: commit `da656ab`. 2027-01-01T01:08Z to 07:56Z on the cloud machine (4 cores, 16 GB), nothing heavy
 beside it. All 12 cells ended with exit 0. `check.sh`: all eight lines ok (`check.txt`). Referee against
@@ -56,6 +56,25 @@ of any row of `summary.md`: many reads in one process, or one wide write.
 | Confluence 5% | 4,117, 495, 454 | 77, 106, 907, 118 s | 4,053, 360, 1,874, 510 s |
 
 The memory the graph cells hold is the set engine that `Store` loads beside the index (TK-410), not the index.
+
+## A bigger SQLite cache does not help (from 08:05Z)
+
+The four graph cells again with `--sqlite-cache-mb 1024` in the place of SQLite's 2 MB; all ended with exit 0, referee
+55,762 right, 0 wrong (`cache-referee.txt`, `cache-R.jsonl.gz`, `cache-run.log.gz`).
+
+| | 2 MB | 1 GB |
+|---|---|---|
+| check, Jira / Confluence 5% | 0.47 / 0.48 ms | 0.54 / 0.47 ms |
+| sees, typical, names: Jira / Confluence 50% / 5% | 4.57 s / 169 / 502 ms | 4.30 s / 155 / 496 ms |
+| one new issue / page: Jira / Confluence 5% | 301 / 164 ms | 312 / 169 ms |
+| person joins 16: Jira / Confluence 50% / 5% | 32.4 / 19.0 / 25.4 s | 34.4 / 17.8 / 24.9 s |
+| a big group gets a project, team | 58.2 s | 59.1 s |
+| build: Jira / team / Confluence 50% / 5% | 1,816 / 218 / 520 / 510 s | 1,653 / 209 / 497 / 456 s |
+| peak memory of the build, Jira | 1,186 MB | 2,244 MB |
+
+Differences of writes and reads are within what two runs differ by; builds are 4 to 11% faster for about 1 GB more
+memory. The time is computation, not disk. The widest writes of Jira and of both Confluence sites, and the page
+restriction at 5%, were cut at 60 s on purpose, so nothing is known of the cache there.
 
 ## What this run does not say
 
