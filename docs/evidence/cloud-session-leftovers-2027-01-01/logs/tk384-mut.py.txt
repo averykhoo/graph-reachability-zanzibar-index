@@ -1,0 +1,33 @@
+import sys,subprocess,os,tempfile
+R=os.environ['MUTDIR']
+S=R+'/src/zanzibar/graphindex/'
+M={
+'star_shape_ignores_type':('selfsets.py',"if (pt, target) == (self.s_type, self.s_pred):","if target == self.s_pred:"),
+'mentioned_always_true_after_len':('selfsets.py',"self._mentioned = bool(self.widx._entity_nodes(pt, self.s_name))","self._mentioned = self.widx._get_concrete(self.s_pred, pt, self.s_name) is not None"),
+'mentioned_by_bare':('selfsets.py',"self._mentioned = bool(self.widx._entity_nodes(pt, self.s_name))","self._mentioned = self.widx._get_concrete('...', pt, self.s_name) is not None"),
+'len_gt_1_false':('selfsets.py',"        if len(held) > 1:\n            return True\n",""),
+'own_wrong_any':('selfsets.py',"return names | {self.s_name} if own else names - {self.s_name}","return names | {self.s_name} if own else names"),
+'patched_any_type':('selfsets.py',"        if t != self.s_type:\n            return names\n",""),
+'nonfar_scc_skipped':('selfsets.py',"            if key not in far:\n                self.objects(*key)","            if key not in far:\n                self._sets[key] = set()"),
+'batch_drops_second':('pairreads.py',"    for i in range(0, len(subject_ids), IDS_PER_STATEMENT):\n        rows = _run(session, store_id,\n                    f'select 0, subject_id","    for i in range(0, min(1, len(subject_ids)), IDS_PER_STATEMENT):\n        rows = _run(session, store_id,\n                    f'select 0, subject_id"),
+'each_last_chunk_only':('pairreads.py',"_add_bits(found[subject_id], chunk, body)\n    return found","found[subject_id] = BitMap(); _add_bits(found[subject_id], chunk, body)\n    return found"),
+'of_family_chunk0':('pairreads.py',"    out_bits = pairsets.LAYOUT.out_bits\n    chunks = sorted({i >> out_bits for i in ids})\n    found = BitMap()","    out_bits = pairsets.LAYOUT.out_bits\n    chunks = sorted({i >> out_bits for i in ids})[:1]\n    found = BitMap()"),
+'names_batch1':('pairreads.py',"for at in range(0, len(wanted), IDS_PER_STATEMENT):\n        for i, name","for at in range(0, min(1, len(wanted)), IDS_PER_STATEMENT):\n        for i, name"),
+'wany_unwitnessed':('wildcard.py',"                if witnessed:\n                    nodes.append(self._w_node(s_type, r1, 'any', create=False))","                if True:\n                    nodes.append(self._w_node(s_type, r1, 'any', create=False))"),
+'no_own_wany':('wildcard.py',"            nodes.append(self._w_node(s_type, s_pred, 'any', create=False))\n        witnessed","            pass\n        witnessed"),
+'owner_check':('pairreads.py',"                    f'and {_own(out + \".subject_id\")}',\n                    expanding=('ids',), ids=list(subject_ids[i","                    f'and 1=1',\n                    expanding=('ids',), ids=list(subject_ids[i"),
+}
+T=sys.argv[1]
+env=dict(os.environ,PYTHONPATH=f'{R}:{R}/src:{R}/../v384s'); env.pop('ZANZIBAR_TEST_DSN',None)
+for n in (sys.argv[2:] or M):
+    f,a,b=M[n]; o=open(S+f).read(); assert o.count(a)==1,(n,o.count(a))
+    open(S+f,'w').write(o.replace(a,b))
+    try:
+        cmd={'ship':[sys.executable,'-m','pytest','-q','-x','-p','no:cacheprovider','tests/test_tk384_self_sets.py','tests/test_tk356_group_reads.py'],
+             'hand':[sys.executable,'../v384s/hand.py'],
+             'ship2':[sys.executable,'-m','pytest','-q','-x','-p','no:cacheprovider','tests/test_tk383_lookups.py','tests/test_lookup_oracle.py','tests/test_tk381_see_all.py','tests/test_tk386_filtered_lookup.py','tests/test_tk369_pair_reads.py','tests/test_tk349_lookup_once.py'],
+             'camp':[sys.executable,'../v384s/camp3.py','50000','60000']}[T]
+        p=subprocess.run(cmd,cwd=R,env=dict(env,MAXS='150'),capture_output=True,text=True)
+        L=[l for l in p.stdout.splitlines() if l.startswith(('E  ','FAILED','SEED')) or '<<<' in l or l.startswith((''))][:3]
+        print(T,n,'rc',p.returncode,p.stdout.splitlines()[-1][:150] if T!='camp' else '',[l[:170] for l in L],flush=True)
+    finally: open(S+f,'w').write(o)

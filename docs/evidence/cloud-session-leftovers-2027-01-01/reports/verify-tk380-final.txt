@@ -1,0 +1,14 @@
+# final check TK-380/387 at f285bad
+- F1 RUN both DBs (v380/fallback.py): sync=False store, token t, index has applied a later revoke; index read refused (_KeptMoving) -> check(at_least=t) and check_many ALLOW; before refusal, and untokened, DENY. _catch_up_for_fallback skips catch-up when evaluator_watermark >= at_least.
+- one_state probes (v380/lock.py) all good: statement_timeout, cancel, ValueError, KeyboardInterrupt, open begin_nested, caller's 4 row-lock strengths. Forced lock (tries 0), 6 readers+2 writers+rebuild 20 s: no error, but write median 8.7 s, 8 writes: STARVATION; measuring with 3 tries.
+- freshness sqlite (v380/fresh.py): 170 reads, 234 strikes, 90 changed answers, 0 bad.
+- starve (v380/starve.py, 3 tries): 12 readers of 1 slow lookup + 1 writer, 20 s: write median 607 max 1231 ms vs 573/1178 without the lock; 0 refused. No starvation as shipped. (This run used up to 13 processes, over the cap of 2, for 2 minutes.)
+- torn attack (v380/v_inter.py), 75 s each: sqlite 330 + 540 (locked road, 269 locks) strikes, PG 252 + 326 (173 locks), both forms, own ids too: 0 mixed; changed answers 24/57/7/24. Guard-off control: 3 MIXED of 202.
+- freshness PG: 170 reads, 234 strikes, 0 bad.
+- F1 patch v380/fallback-fresh.patch: DENY on both DBs.
+- PG tests: 292 passed rc 0 (tk380 387 390 391 382 389). Old set form: same answers/refusals as parent 164a6da.
+- SQLite tests: 282 passed rc 0. Fix patch tree SQLite tk387+tk390+tk111: 84 passed rc 0.
+- person lookup_bitmap, library ids, 3000 docs, one grant churned ~30 commits/s (PG): 2 of 31 refused (own 3-try limit, no locked road); person lookup 0 of 511.
+- real hot standby: one_state says 25006, transaction usable; a Store cannot open there at all (SELECT FOR UPDATE on the schema record).
+- deadlock with caller's app row: only when the index writer wants that row after the store lock; PG picked the writer as victim, reader kept its transaction.
+VERDICT: MERGE AFTER F1.

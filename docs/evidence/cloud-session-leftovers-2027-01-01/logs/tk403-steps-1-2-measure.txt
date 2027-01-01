@@ -1,0 +1,13 @@
+== /tmp/claude-0/s/568974596689/scratchpad/tk403s12/base
+confluence0.2-r0.05 [a page is restricted] insert flips=941856 stmts=33519 cpu=62.9 wall=63.1 peak_mb=1024 extra_mb=105
+confluence0.2-r0.05 [a page is restricted] delete flips=941856 stmts=82150 cpu=81.2 wall=81.3 peak_mb=1030 extra_mb=25
+== /tmp/claude-0/s/568974596689/scratchpad/wt/tk403s12
+confluence0.2-r0.05 [a page is restricted] insert flips=941856 stmts=6407 cpu=54.4 wall=54.6 peak_mb=1023 extra_mb=103
+confluence0.2-r0.05 [a page is restricted] delete flips=941856 stmts=14215 cpu=66.6 wall=66.9 peak_mb=1030 extra_mb=26
+== /tmp/claude-0/s/568974596689/scratchpad/tk403s12/base
+jira0.2 [a big group gets a project] insert flips=15120969 stmts=69523 cpu=822.1 wall=823.9 peak_mb=1211 extra_mb=220
+jira0.2 [a big group gets a project] delete flips=15120969 stmts=105206 cpu=1014.4 wall=1016.3 peak_mb=1323 extra_mb=233
+== /tmp/claude-0/s/568974596689/scratchpad/wt/tk403s12
+jira0.2 [a big group gets a project] insert flips=15120969 stmts=69526 cpu=813.7 wall=815.6 peak_mb=1210 extra_mb=219
+jira0.2 [a big group gets a project] delete flips=15120969 stmts=78784 cpu=969.7 wall=971.9 peak_mb=1324 extra_mb=240
+MEASURE-DONE

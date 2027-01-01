@@ -1,0 +1,21 @@
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'rows_heard': 1580738, 'keys': 12955}
+jira0.05|a big group|1
+reach_in rows 1370684 outbox rows 4771526 EQUAL []
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'rows_heard': 1580738, 'keys': 12955}
+    proto: {'blocks': 6, 'flushes': 423, 'flips': 4771008, 'in_rows': 25695, 'out_rows': 450379, 'distinct_sets': 5456, 'rows_heard': 1580739, 'keys': 12955}
+jira0.05|a big group|2
+reach_in rows 1370684 outbox rows 9543051 EQUAL []
+    proto: {'blocks': 2, 'flushes': 24, 'flips': 583300, 'in_rows': 2495, 'out_rows': 47215, 'distinct_sets': 57, 'rows_heard': 3061, 'keys': 2493}
+confluence0.05-r0.05|a big group|1
+reach_in rows 444304 outbox rows 585851 EQUAL []
+    proto: {'blocks': 2, 'flushes': 24, 'flips': 583300, 'in_rows': 2495, 'out_rows': 47215, 'distinct_sets': 57, 'rows_heard': 3061, 'keys': 2493}
+    proto: {'blocks': 2, 'flushes': 34, 'flips': 583300, 'in_rows': 2495, 'out_rows': 67513, 'distinct_sets': 78, 'rows_heard': 3062, 'keys': 2493}
+confluence0.05-r0.05|a big group|2
+reach_in rows 444142 outbox rows 1171701 EQUAL []
+    proto: {'keys': 1654, 'flushes': 23, 'flips': 138936, 'in_rows': 1654, 'out_rows': 9240, 'distinct_sets': 23, 'rows_heard': 980}
+confluence0.05-r0.05|a page is|1
+reach_in rows 443226 outbox rows 143315 EQUAL []
+    proto: {'keys': 1654, 'flushes': 23, 'flips': 138936, 'in_rows': 1654, 'out_rows': 9240, 'distinct_sets': 23, 'rows_heard': 980}
+    proto: {'keys': 1654, 'flushes': 19, 'flips': 138936, 'in_rows': 1654, 'out_rows': 5880, 'distinct_sets': 19, 'rows_heard': 980}
+confluence0.05-r0.05|a page is|2
+reach_in rows 444142 outbox rows 286629 EQUAL []

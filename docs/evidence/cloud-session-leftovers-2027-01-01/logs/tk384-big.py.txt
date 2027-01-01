@@ -1,0 +1,26 @@
+"""production batch and chunk sizes: 2,100 held parents, 9,000 pages; compared with the set engine's lookup and with the oracle on a sample"""
+import warnings; warnings.simplefilter('ignore')
+import random
+from sqlmodel import SQLModel, Session, create_engine
+from sqlalchemy import event
+from zanzibar import Store
+from tests.oracle import Oracle, OracleTuple
+import tests.test_tk356_group_reads as g, tests.test_tk384_self_sets as t
+text=t.CASES['children-of-a-set'][0]; r=random.Random(5)
+for sp in (1,899,900,901,2100):
+    T=[('...','org','1','org','space',f's{i}') for i in range(sp)]
+    T+=[('member','org','1','admin','space',f's{i}') for i in range(sp) if i%7]
+    T+=[('...','space',f's{r.randrange(sp)}','space','page',f'p{i}') for i in range(3*sp+5)]
+    T+=[('...','user','u','banned','page',f'p{i}') for i in range(0,3*sp,5)]
+    T+=[('...','org','1','org','space','s0x')]
+    e=create_engine('sqlite://'); SQLModel.metadata.create_all(e); n=[0]
+    event.listen(e,'before_cursor_execute',lambda *a:n.__setitem__(0,n[0]+1))
+    with Session(e) as s:
+        st=Store(s,'x',schema=text)
+        st.add_tuples(T) if hasattr(st,'add_tuples') else [st.add_tuple(*x) for x in T]
+        s.commit(); n[0]=0
+        a=set(st.result_keys(st.lookup('member','org','1'))); q=n[0]
+        en=st.source.engine; b=set(en.result_keys(en.lookup('member','org','1')))
+        o=Oracle(text,[OracleTuple(*x) for x in T]); bad=0
+        for i in r.sample(range(3*sp+5),min(60,3*sp+5)): bad+=o.check('member','org','1','edit','page',f'p{i}')!=(('page',f'p{i}','edit') in a)
+        print(sp,'answers',len(a),'set engine equal',a==b,'oracle bad',bad,'statements',q,flush=True)

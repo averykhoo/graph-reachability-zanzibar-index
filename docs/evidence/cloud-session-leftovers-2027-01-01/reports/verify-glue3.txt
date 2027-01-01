@@ -1,0 +1,3 @@
+# check of wt/glue3 at 00b8c27
+- points 1-3 OK (F1 False on both dbs; sabotage red); freshness 216+148 reads/db 0 bad; torn 531 strikes/db 0 mixed; histories 73 pg, 88 sqlite, 60 wal 0 WRONG; suites pending
+- MERGE. suites sq 279, pg 289 rc 0; cleaned

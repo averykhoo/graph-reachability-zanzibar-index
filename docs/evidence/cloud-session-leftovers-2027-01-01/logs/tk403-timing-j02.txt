@@ -1,0 +1,26 @@
+jira0.2 [a big group gets a project] insert proto=True flips=15120969 cpu=324.42 wall=325.55 us/pair=21.5 stmts=33385 sql_s=50.14 rss_base=991 extra_mb=699
+        8831     2.98s  SELECT zanzibar_reach_out_v2
+        5747     1.16s  SELECT zanzibar_reach_in_v2
+        3467     0.67s  SELECT zanzibar_delta_outbox_v2
+        3403     0.30s  SELECT zanzibar_reach_family_v2
+        3394     9.28s  INSERT zanzibar_reach_out_v2
+        3191     0.96s  SELECT zanzibar_node_v2
+        1329    33.50s  INSERT zanzibar_delta_outbox_v2
+        1309     0.26s  INSERT zanzibar_reach_in_v2
+        1272     0.17s  SELECT zanzibar_residue_v2
+        1223     0.78s  UPDATE zanzibar_node_v2
+          92     0.06s  SELECT zanzibar_reach_where_v2
+          89     0.01s  INSERT zanzibar_reach_where_v2
+           7     0.00s  SELECT zanzibar_index_entity_v2
+           7     0.00s  INSERT zanzibar_node_v2
+           7     0.00s  INSERT zanzibar_reach_family_v2
+           6     0.01s  SELECT zanzibar_residue_by_subject_v2
+           2     0.01s  UPDATE zanzibar_residue_v2
+           2     0.00s  INSERT zanzibar_residue_by_subject_v2
+           1     0.00s  UPDATE zanzibar_schema_record
+           1     0.00s  SELECT zanzibar_tuple_log
+           1     0.00s  INSERT zanzibar_relation_tuple
+           1     0.00s  INSERT zanzibar_tuple_log
+           1     0.00s  UPDATE zanzibar_store_v2
+           1     0.00s  SELECT zanzibar_index_cursor_v2
+    proto: {'blocks': 6, 'flushes': 1225, 'flips': 15120965, 'in_rows': 81877, 'out_rows': 1483958, 'distinct_sets': 17628, 'rows_heard': 5042831, 'keys': 41213}

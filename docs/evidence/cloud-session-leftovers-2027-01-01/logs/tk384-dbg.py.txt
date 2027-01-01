@@ -1,0 +1,10 @@
+from zanzibar.graphindex import selfsets as S
+r=S.SelfSets._star_holds
+def f(self,pt,t,h):
+    o=r(self,pt,t,h); print('   star_holds',pt,t,set(h),'mentioned',self._mentioned,'->',o); return o
+S.SelfSets._star_holds=f
+c=S.SelfSets._children
+def k(self,p,t,rel):
+    o=c(self,p,t,rel); print('   children',p,t,rel,'->',o,list(self.widx.idx.resolve_node_ids(p))); return o
+S.SelfSets._children=k
+import runpy; runpy.run_path('/tmp/claude-0/s/568974596689/scratchpad/v384s/hand.py')

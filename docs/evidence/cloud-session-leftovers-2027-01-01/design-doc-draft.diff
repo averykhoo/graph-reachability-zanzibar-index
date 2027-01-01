@@ -1,0 +1,28 @@
+--- docs/tk403-bulk-write-design-2026-12-30.md	2026-12-31 19:01:34.307629575 +0000
++++ /tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/docs/tk403-bulk-write-design-2026-12-30.md	2026-12-30 00:10:18.221503059 +0000
+@@ -1,16 +1,5 @@
+ # TK-403: bulk write of the graph index, design from a measured prototype (ACTIVE-PLAN, 2026-12-30)
+ 
+-FROZEN 2026-12-31 (session 2026-12-26a): below, the doc as it stood
+-
+-> **Correction, 2026-12-31:** step 4, the set write, is not built: see
+-> [`docs/evidence/tk404-step-5-2026-12-31/README.md`](evidence/tk404-step-5-2026-12-31/README.md). The change log is
+-> removed, so every row-write estimate below (one log row per pair) is void.
+-
+-> **Coordinator, 2026-12-30 (REASONED):** steps 1 and 2 are to be built now. Open call 1 (set write: build or shelve) is
+-> NOT settled: it is decided after TK-404 (outbox off by default), from a run of the prototype with the outbox off on the
+-> same reduced sites, because the two gains have only been measured apart. The prototype, scripts and raw logs are tracked
+-> in [`docs/evidence/tk403-bulk-write-2026-12-30/`](evidence/tk403-bulk-write-2026-12-30/README.md).
+-
+ Tree: branch `wt/bulkspike`, nothing committed. Prototype: `src/zanzibar/graphindex/bulkproto.py` (untracked, kept as
+ `$S/bulkspike/prototype.patch`; `S` is the session scratchpad, which does not survive the machine).
+ Labels: **RUN** (a command run for this doc), **READ** (source or another doc), **REASONED**, **UNVERIFIED**.
+@@ -311,7 +300,7 @@
+ ## 6. Not checked
+ 
+ * Nothing at full size; Jira 0.4 and Confluence above 0.2 not run.
+-* PostgreSQL: no timing, no profile, no statement counts; a handful of modules only.
++* PostgreSQL: no timing, no profile, no statement counts; five test modules only.
+ * Interrupted writes and concurrency on the new path.
+ * The prototype's extra memory: cause not confirmed (section 5.3).
+ * Step 4 off (rows read back) was run for tests only, not timed.

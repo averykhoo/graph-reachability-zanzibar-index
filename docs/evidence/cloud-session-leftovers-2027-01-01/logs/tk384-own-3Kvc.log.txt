@@ -1,0 +1,2 @@
+{'refused': 5102, 'worlds': 703, '_reached': 34768, '_evaluate': 56955, '_solve': 7943, 'lookups': 37120, 'ghost lookups': 24543, 'oracle compares': 2639044, 'F': 2581359, 'T': 57685, 'checks': 928000, 'filtered': 111360, 'empty store asks': 209, 'add AdmissionRejected': 1140, 'adds': 14055, 'removes': 7647, 'name removed': 888, 'jumps': 1317, '_star_holds': 74483, 'star=True': 14197, 'star asked mentioned': 33705, 'star=False': 60286, 'ghost allow elsewhere': 3811} 1501s last 1702
+rc 0

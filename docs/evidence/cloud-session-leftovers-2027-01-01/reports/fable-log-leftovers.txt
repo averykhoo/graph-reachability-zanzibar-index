@@ -1,0 +1,162 @@
+# What still depends on the removed change log (outbox): verdicts
+
+Read-only check, 2026-12-31, branch `claude/festive-lovelace-90qtk0` at `4842695`. Nothing was run but
+`grep`/`sed`/`git`; no test was executed, so every "covered by" below is READ, not RUN.
+Labels: READ (I read the file), REASONED, UNVERIFIED.
+
+"The log" is the graph index's outbox (DEC-50), not `CHANGELOG.md` and not `TupleLog`.
+
+## 0. Summary
+
+- `src/` is already clean: no line in `src/zanzibar/graphindex` or `store` exists only for a log row (READ:
+  grep for outbox/follower/replica/emit over both packages; the only "replica" hits are `TupleLog` tailers in
+  `store/source.py`). Nothing to delete there.
+- Tasks: close 5 (TK-233, TK-234, TK-340, TK-159, TK-335), close-or-finish TK-404, reword 4, keep the rest.
+- Tests: about 12 ids can go, and one file must be rewritten, not deleted (`test_tk79_changes_replica.py`:
+  it holds the only fixture for the third late-GC site).
+- Stories and criteria: none depend on it (confirmed).
+- Living docs: `docs/perf-next-round.md` and a few lines elsewhere; DEC-3/DEC-9 by an engine amendment only.
+
+## 1. Tasks
+
+| Task | Verdict | Reason (READ unless marked) |
+|---|---|---|
+| TK-233 (I10 rescans the outbox) | CLOSE, obsolete | Its subject `invariants.py::_check_outbox_sanity` is gone and so is I10 (`docs/spec-deviations.md` 2026-12-30b). |
+| TK-234 (one BFS per flipped pair) | CLOSE, obsolete | `invariants.py::verify_outbox_deltas` is gone; `check_changes_reported` does no closure search (one `PairSets.counts` call). |
+| TK-340 (guard raised residue to full after rebuild refuses commits) | CLOSE | The reported cause (a watermark `wm` over old outbox rows) cannot exist: `ParanoiaGuard` has no watermark, only `touched`/`heard`, emptied at the root transaction's end. The scenario is pinned by `tests/test_tk404_changes_reported.py::test_a_guard_raised_to_full_after_a_rebuild_accepts_a_healthy_commit[bulk|incremental]`. Its own log already said "looks fixed, no pinning test". Caveat in section 6. |
+| TK-335 (per-subject bitmap cache, invalidated from the outbox) | CLOSE | Its log: G1 and G2 landed, the cache (G3 to G6) is deliberately NOT built (PROVISIONAL), "then close". The invalidation source named in its title is gone. Put the trap of section 6 in the closing comment. Freeze `docs/tk335-roaring-index-plan-2026-12-23.md`. |
+| TK-159 (Core bulk insert for the closure batch) | CLOSE, obsolete | `core.py::ReachabilityIndex._add_indirect_edges_batch_unsafe` and every `session.add(Edge(...))` are gone from `src/` (grep: no hit); pairs are written as compressed sets (`pairsets.py`). The "keep one outbox row per pair" clause is void too. |
+| TK-404 (the log off by default) | CLOSE as built, move step 5 | Steps 1 to 3 landed; the title and `deps: [TK-403]` are both false now. What is left (step 5, time the wide writes) is TK-403's question. Close with a comment, carry step 5 as a comment on TK-403, freeze `docs/tk404-change-log-off-plan-2026-12-30.md`. Alternative: keep open under a new title until step 5 (cheap either way). |
+| TK-403 (wide grant takes over an hour) | KEEP, comment | The task stands. Void parts: "one outbox row per pair, written from the sets" (3 to 4 minutes, 6 GB at 63 million pairs), "state and outbox equal", "checked against the log rows". The comparison is now the reported changes (`tests/changes.py`), as `tests/test_tk403_bulk_steps.py` already does. Needs a dated correction at the top of `docs/tk403-bulk-write-design-2026-12-30.md` (step 4 was replaced by TK-404 step 1; estimates include row writes). |
+| TK-50 (`_bumped` has no Lean model) | KEEP, reword | Still true: `processor.py::DeltaProcessor._bumped` is a second dirty-key source (lines 577, 1485, 1742, 1753, dated 2026-12-31). Only the sentence "abort fires iff the outbox is empty AND ..." needs "the unheard changes map to no key". |
+| TK-33 (rebuild instead of K deltas) | KEEP (HOLD) | It is about `TupleLog` rows waiting to be applied, not the outbox. One of its inherited blockers (blocker 4, "the rebuild's outbox emits zero REMOVED") is void now: say so in a comment, it lowers the cost of the idea. |
+| TK-277 (ttuStarFree bridge, Lean) | KEEP | "outbox" there is the Lean model's field and lemma names (`writeLoggedOne_outbox_mono`), not the table. No change proposed to Lean. |
+| TK-407 (savepoint `close()` after a cascade leaves a stale answer) | KEEP, raise | Not a log task: it is a stale ALLOW in the world that exists now (`cascade_mark` does not re-arm on `close()`, while `unheard._give_back` only acts at the NEXT drain, and the case is "no next cascade"). No test names it (grep TK-407 in `tests/`: none). The one item here I would promote. |
+| TK-408 (full self-check refuses a healthy write around a savepoint) | KEEP | Residue audit timing, older than the removal, fails closed. Unrelated to the log. |
+| TK-79 (closed, deprecated) | leave closed | Its question ("a `drain_deltas` replica must see the late GC rows") has no subject any more. See section 3 and 4 for what its test and its design consequence become. |
+| TK-383 (wide group join) | KEEP | B4 at full size is still owed. "B1 outbox in pieces" is now `unheard.Unheard.chunks` / `overlay.py::Overlay.hear`, still needed (bounds the `Heard` tuples of a wide write). |
+| TK-372 (cut-over) | KEEP | Only one clause is void: `delta_outbox` in the list of tables to rename. "Both follow the log" there is the `TupleLog`. |
+| TK-406 (two R6 probes no longer run) | KEEP, lean to delete the probes | Not log-only, but the R6-7/R6-8/R6-16 questions those probes served are settled by removal. UNVERIFIED which arms of `benchmarks/profile_r6_write.py` are affected. |
+| TK-238, TK-405 | already closed | Nothing to do. |
+| TK-332, TK-318, TK-334, TK-346, TK-373, TK-235 | KEEP | "outbox" appears only in old log lines; the tasks do not depend on it. |
+
+No other OPEN task depends on the log: I listed every open `tasks/*.md` that matches
+outbox / drain_deltas / change log / follower (17 files) and read the matching lines of each.
+
+## 2. Stories and criteria
+
+None. `docs/stories/` holds only `index.md` (no story record exists; `stories = ""` in `context.toml`).
+`docs/criteria.md` has AC-1 to AC-6, none about a change feed. Grep of both for outbox, follower, replica,
+delta stream, watermark, change log, drain, prune, cursor, subscribe, "what changed": no hit.
+
+## 3. Tests
+
+Removing ids lowers `MIN_TESTS_ALL` (zero headroom) and perhaps the PostgreSQL floors: recount with
+`--collect-only` on both trees, do not take my counts.
+
+| Test | Verdict | Reason, and what still catches the fault |
+|---|---|---|
+| `tests/changes.py` (recorder) | KEEP | Not a log: it records at `unheard.add`, the cascade's input. 15 modules use it as the differential instrument (same reported changes in two implementations, or changes that add up to the stored pairs): `test_tk349_{overlay,blocks,edge_batches,edge_batch_guards,ordered_solve,set_evaluation}`, `test_tk370_pair_writes`, `test_tk403_bulk_steps`, `test_tk339_paranoia_worklist`, `test_tk380_rebuild_span`, `test_tk383_change_chunks`, `test_tk404_cascade_memory`, `test_i14_crossing_middles`, `test_graphindex`, `cascade_world.py`. |
+| `tests/test_tk404_changes_reported.py` | KEEP all | The pins of `check_changes_reported`, the only check that a flip reached the cascade. |
+| `tests/test_tk404_cascade_memory.py` | KEEP all | Savepoints, cuts, two stores, nothing kept past the transaction: all of `unheard.py`. |
+| `tests/test_tk404_change_seq.py` | KEEP all | `change_seq` replaced the newest log id as the torn-read guard of lookups; that guard exists. |
+| `tests/test_tk383_change_chunks.py` | KEEP all | Chunked hearing still exists (`Overlay.hear`, `_keys_heard`'s merge). "Names overwrite everyone in the merge" is a stale ALLOW. |
+| `tests/test_tk339_paranoia_worklist.py`, `test_tk371_self_checks.py` | KEEP | Already moved to `check_changes_reported`. |
+| `tests/test_tk79_changes_replica.py::test_drained_replica_matches_primary_closure` (5 ids) | REMOVE | Subject is a follower's copy. A late flip not fed fails `tests/test_cascade_quiesce_gc.py::test_settle_pass_runs_and_is_a_fixpoint` (`_settle is not None`, keys == leftover) and the full tier on the same witness in `::test_the_witness_generalises_on_its_star_target` (the file's own sabotage record: "each failure is the full tier's"). |
+| `...::test_strip_arm_rows_reach_the_replica` | REMOVE | Same site is pinned by `tests/test_i14_crossing_middles.py::test_the_strip_arm_emits_from_inside_a_reconcile_time_gc` (asserts the strip arm made changes inside a GC). |
+| `...::test_late_gc_rows_are_load_bearing` | REMOVE | Proves a follower goes wrong without the rows: no follower. Its TK154 half (a node id is never handed out again) is `tests/test_tk154_stale_lookup_ids.py::test_graph_node_ids_are_never_reused_on_sqlite` and `::test_sabotage_control_graph_without_autoincrement_translates_wrong`. |
+| `...::test_subject_gc_strip_arm_rows_reach_the_replica` | REWRITE, do not delete | `SUBJECT_GC_SCHEMA` exists nowhere else (grep), and it is the ONLY fixture where the third late site (`_sync_entity_middles` at the end of `_gc_subject_node_locked`) makes changes. Keep: the add/remove under full paranoia, the oracle grid after each write with its vacuity guard, and "the strip arm changed `('folder','f1')`". Drop `_Replica`, `_deficient_pairs` and the "redundant for a replica" assertion. Rename the file (e.g. `test_tk79_subject_gc_strip_arm.py`) and fix the two anchors that name it: `formal/CORRESPONDENCE.md` (the DEC-50 bullet near line 2599, dated 2026-12-31) and `formal/SEMANTICS.md` (near line 980). `verify.sh lean` resolves those anchors. |
+| `tests/test_changes_stream.py::test_the_changes_of_a_write_are_its_flips` | REWRITE | Asserts emission ORDER, which nothing uses (`unheard.Unheard` is a set; `CORRESPONDENCE.md`: "order and multiplicity are not used"). Compare as a set. It is the one exact-id pin of a transitive flip on a bare index. |
+| `...::test_only_the_processor_writes_a_derived_relation` | KEEP | I5 / TK-388, not the log. |
+| `...::test_a_missing_transitive_pair_is_refused` | KEEP | The pair-set recount of `check_invariants`. |
+| `...::test_a_removal_claimed_for_a_stored_pair_is_refused`, `::test_an_addition_claimed_for_an_unstored_pair_is_refused` | KEEP | Direct unit pins of the direction rule. |
+| `...::test_paranoia_checks_the_reports_at_every_commit` | KEEP (weak) | Near-duplicate of `test_tk404_changes_reported.py::test_a_flip_the_cascade_is_not_told_of_fails_the_commit[all]`, but the only one through `make_wildcard_index`'s DEFAULT paranoia. Cheap. |
+| `tests/test_graphindex.py::TestReportedChanges::test_add_edge_emits_added_delta`, `::test_remove_edge_emits_removed_delta`, `::test_transitive_deltas`, `::test_delta_store_id_matches` (4 ids) | REMOVE | Outbox-era and vacuous (`len >= 1`, `any(...)`). Covered by the rewritten test above, `tests/test_tk404_cascade_memory.py::test_only_a_store_with_derived_relations_keeps_changes` (a bare index is heard) and `::test_two_stores_in_one_session`. |
+| `...::TestReportedChanges::test_no_false_removed_delta_on_multi_edge` | KEEP | Also asserts the pair survives a 2 to 1 count (`check_reachable`); a wrong removal there is a wrong DENY. |
+| `tests/test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes` | REMOVE (low value either way) | A fixed order of rows was a promise to followers; the cascade sorts its keys by stratum and key (`processor.py::_run_cascade`). Nothing replaces it because nothing needs it. |
+| the strict replay inside `test_tk404_cascade_memory.py::_Both.judge`, `test_tk349_overlay.py::replay`, `test_tk370_pair_writes.py::_flipped` | KEEP | Named "a follower's replay" but used as the instrument "the reported changes add up to the stored pairs": the strongest net against a lost flip on schemas and tiers where the guard is off. Reword the comments only. |
+| `tests/test_tk372_old_tables_stay.py`, `test_tk392_stalled_cursor.py`, `test_tk172_*`, `test_tk317_multi_replica_revoke.py`, `test_postgres_ha.py`, `test_bitmap_ha.py` | KEEP | Old tables stay (DEC-48); cursors and replicas there are the `TupleLog`'s. |
+
+No other test has the log as its only subject: grep of `tests/`, `formal/conformance/`, `scripts/`,
+`benchmarks/` for outbox / drain_deltas / DeltaOutbox / prune_outbox / verify_outbox finds only history in
+comments (`test_tk95_*` line 68, `test_tk123_pypi_page.py`, `test_tk122_table_namespace.py`,
+`test_tasktool.py::GONE_NAMES`, which reads a fixed old commit and is not touched by closing tasks).
+Not a test: `formal/probes/tk77_middles_reach_sweep_2026-09-19.py` still calls `proc.run_cascade(wm)`;
+it cannot run. Delete or fix with TK-406.
+
+## 4. Code
+
+Nothing to delete (estimate: 0 lines, plus about 5 comment lines to reword). What I checked for:
+
+| Candidate | Verdict | Reason |
+|---|---|---|
+| Feeding the late GC flips and the settle pass (`processor.py::DeltaProcessor._run_cascade`, the block after the park/solve loop, about 50 lines with `SettlePass`) | KEEP | See open call 1. It is the one place whose WRITTEN reason was the follower (`docs/tk73-cascade-quiesce-gc-2026-09-17.md` section 5b). It still does work: it is the runtime check that those flips are membership-neutral. |
+| The direction bit in `overlay.py::Overlay.flips` and `unheard.Unheard.add(..., took)` | KEEP | The cascade ignores it; the full tier's "last report says what is stored" rule needs it (2 sabotages of `test_tk404_changes_reported.py` rest on it). |
+| `Heard.subject_node_id` and names taken "as the nodes have now" (`Overlay._feed`, `_named`) | KEEP | `_map_deltas_to_keys` uses the id for `m.gone(...)` and the names for scopes; a node id can be reused inside a write. |
+| Chunking (`overlay.CHANGES_AT_A_TIME`, `Unheard.chunks`) | KEEP | Was built against reading rows back; now bounds the tuples made from the bitmaps. |
+| A bare `ReachabilityIndex` feeds `unheard` (`core.py`: `cascade_hears is None` counts as True) | KEEP | A facade may be put over it in the same transaction. Cost: a bare index's wide write holds its flips until the transaction ends. Low. |
+| `IndexStore.change_seq`, `core.py::lock_store_row`, `wildcard.py::_position` | KEEP | Replaced the newest log id; guards torn lookups. |
+| "replica", "watermark", "cursor" in `store/source.py`, `store/_store.py`, `store/apply.py`, `bitmapengine/` | KEEP | All `TupleLog`. |
+| Comment wording: `processor.py` near line 1815 ("honest, balanced retractions"), `tests/changes.py` and the three "follower" docstrings | REWORD | Balance and order are no longer promised to anyone. |
+
+**The Lean model.** Fair, with the limits `formal/CORRESPONDENCE.md` already states in its DEC-50 bullet
+(READ): the model's outbox above a watermark stands for the transaction's in-memory set; `nextDeltaId`,
+`maxOutboxId` and the watermark have no counterpart; order, multiplicity and action were never read by the
+cascade. Three things are ARGUED there, not proved, and stay so: a superset (a rolled back savepoint's
+writes) is harmless; changes an earlier transaction committed without a cascade are not heard (the model has
+no such state); a whole build notes nothing. `_bumped` (TK-50) and the TK73 settle pass remain unmodelled as
+before. No Lean change is needed for any verdict above; the only `formal/` edits are the two anchors of the
+renamed TK-79 test file.
+
+## 5. Docs
+
+| Doc | State | Verdict |
+|---|---|---|
+| `docs/architecture/decision-log.md` lines 69, 294, 297 | FROZEN 2026-11-03 | Leave. Its sections live on as DEC-3 and DEC-9. |
+| `docs/decisions/DEC-9-*` (non-goals: "async outbox workers; exposing derived-relation deltas to external consumers; automatic outbox pruning") | record, BUILT | AMEND through the engine, never by hand above `## Amendments`: two of the three have no subject after DEC-50, and "a feed of permission changes" is now a non-goal with NO hook. `README.md` near line 674 already says it that way. |
+| `docs/decisions/DEC-3-*` line 37 ("in-transaction outbox cascade") | record | Same: one amendment line pointing at DEC-50. Optional. |
+| `docs/architecture/p13-bulk-build-design.md`, `r4bf-bulk-backfill-design.md` | FROZEN 2026-08-16 | Leave. p13 already carries a 2026-12-24 note; a one-line dated note "no row since DEC-50" at the top is allowed by the frozen rule only as a correction, and not needed. |
+| `docs/perf-next-round.md` | living | REWRITE four places: line 50 and 60 (R6-16 / R6-7 / R6-8 are closed as obsolete, not "one unit to build"), line 106 (strike the `verify_outbox_deltas` cost note), line 135 (strike the P12c fence bullet "`outbox_watermark` capture-before-apply"; the other fence bullets stand). Line 122 is a dated refutation: leave. |
+| `docs/architecture/bulk-merge-design.md` line 74 | SKETCH | Reword "P12c fence (outbox / watermark / cascade coupling)" to the cascade's in-memory changes. |
+| `docs/r6-triple-plan-2026-12-22.md` | no FROZEN banner | FREEZE when TK-233 and TK-234 close (TK-238 is closed). |
+| `docs/tk335-roaring-index-plan-2026-12-23.md`, `docs/tk404-change-log-off-plan-2026-12-30.md` | ACTIVE-PLAN | FREEZE with their tasks. |
+| `docs/tk403-bulk-write-design-2026-12-30.md`, `docs/tk403-outbox-format-opinion-2026-12-29.md` | ACTIVE-PLAN | Dated correction at the top of the first (section 1, TK-403 row); freeze the second (its question is gone). |
+| `docs/tk383-group-joins-2026-12-28.md` | no banner | One dated line: B1 now lives in `unheard.py`. |
+| `docs/spec-deviations.md`, `docs/architecture/index-history.md`, `overview.md`, `formal/ARCHITECTURE.md`, `CLAUDE.md`, `userdocs/`, `CHANGELOG.md` | living or history | Already say the log is removed (READ). `formal/ARCHITECTURE.md` line 110 still draws "outbox, drain to quiescence" for the MODEL, which is right. Nothing to do. |
+| `formal/verify.sh` line 901 comment | history | Names `tests/test_tk383_outbox_chunks.py`, since renamed. Leave (a floor's provenance). |
+| `docs/architecture/system.md` "Replicas" | living | `TupleLog` followers. Keep. |
+
+## 6. The three riskiest calls
+
+1. **`test_tk79_changes_replica.py` must be cut down, not deleted.** Three of its four tests are covered
+   elsewhere (named above, READ not RUN), but the fourth holds the only fixture that reaches the third late-GC
+   site. Deleting the file leaves that site with no test at all, and its sabotage record says a flip lost
+   there is caught only by the test on that fixture.
+2. **Closing TK-340 rests on one test I read and did not run**, and on a weaker neighbour case nobody pinned:
+   `note_edge_flips` and `heard_set` record only while the guard is at `full`, so a raise from `residue` to
+   `full` in the MIDDLE of a transaction leaves that transaction's earlier flips unchecked. That is a check
+   that passes by not looking (no refusal, no wrong answer by itself). Say it in the closing comment or file
+   it; do not let "closed" read as "a raise checks everything".
+3. **TK-335, if anyone reopens the cache.** "Invalidate from the changes" has no source on a plain schema:
+   `WildcardIndex.__init__` sets `cascade_hears = False` there and `Overlay._feed` then drops the flips, and
+   `build_index` switches hearing off for every schema. A cache invalidated from `unheard` would serve a stale
+   ALLOW on exactly the schemas with no `and` / `but not`. This trap belongs in TK-335's closing comment.
+
+## Open calls
+
+1. **Stop feeding the late GC flips to the cascade?** Before DEC-50 this was refused for one written reason:
+   a `drain_deltas` replica would keep pairs of a deleted node (`docs/tk73-cascade-quiesce-gc-2026-09-17.md`
+   5b, TK-79). That reason is gone.
+   - Keep feeding (recommended, costs nothing to do): each GC-shaped removal pays one full-object reconcile
+     per leftover key in the settle pass, and that pass raises if a "neutral" flip was not neutral.
+   - Suppress: about 15 lines for a no-feed window at three sites, an exemption in `check_changes_reported`
+     for pairs the window touched, the settle pass and `tests/test_cascade_quiesce_gc.py` lose their witness,
+     and it changes the modelled algorithm (`CORRESPONDENCE.md` section 7). If a GC flip is ever not neutral,
+     the result is a stale ALLOW with no check left to see it. Unmeasured gain.
+2. **TK-404: close now and carry step 5 on TK-403, or retitle and keep open until the wide writes are timed.**
+   Both are one engine op; closing matches what is built, keeping it open keeps the timing visible on the
+   task that caused it.
+3. **`test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes`: remove or keep.**
+   Remove: one id off the floor, a property nobody is promised. Keep: a free tripwire for a write path that
+   becomes order-dependent on what the database returns (it did once on PostgreSQL,
+   `docs/spec-deviations.md` near line 97).

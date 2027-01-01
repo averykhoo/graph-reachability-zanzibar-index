@@ -1,0 +1,22 @@
+# verify-tablesv2 notes (0da5bdd)
+- RUN run.py v013 sqlite s1: old tables byte-equal after create_all, refused opens, builds (bulk+inc), 60+25 ops x4 stores, rebuild; grids = oracle; 0.1.3 after rebuild_index right; before it stale ALLOW (documented). New sync=False after old writes: stale ALLOW till catch_up; CHANGELOG lacks "upgrade again" step.
+- OPEN: reach_*/residue_by_subject/residue_star have the SAME names in 0.1.4 RC (0d6e78d), keyed by node id: test old rebuild_index with new store in set form.
+- RUN run.py vrc sqlite s2, v013 pg s3: same result (see vt/o1,o2). 
+- FINDING: vt/coll.py (SQLite): RC store 'old' + new store 'new' in set form (start_in_set_form); RC rebuild_index('old') deletes 'new''s reach_out/in/where + residue_by_subject rows (same names, same node ids): direct ban read as False.
+- FINDING 1 confirmed to wrong ALLOW: after RC rebuild_index, next write in 'new' (sets) gives banned user ALLOW, set engine False. Not reachable by public call today (set form is test-only), is when sets become default.
+- S6 sqlite (vt/s6.py, s6l): all refused w/o writes. FINDING 2: separate index id ('idx' of source 'src'): message says build_index(session,'idx') -> builds EMPTY index from wrong source, then build_index/rebuild_index(src,index_store_id=idx) both refuse: dead end. ensure_cursor by hand (internal) gets past the refusal. Dropped old tables first: sync right by fallback, async empty (DENY).
+- 0.0.5 SQLite file: 0.1.4 refuses (TablesOutdated), new: IndexNotBuilt then build ok, answers right, source DDL identical. Guard not needed. userdocs/how-to/upgrade-0.1.md section 5 still says a Store refuses it.
+- PG locks (vt/locks.py): no old index table beyond AccessShare on zanzibar_index_cursor; but residue_by_subject/residue_star (0.1.4's too) get ANALYZE + DELETE.
+- s6 on pg = same as sqlite.
+- o3 (vrc pg s4) was contaminated by my own sabotage (index_entity unrenamed at that time); rerun as s5.
+- Sabotages: IndexEntity unrenamed -> 1 red (only the changelog-drop test); open_graph_index not asking -> 3 red; old cursor written by a built name -> 1 red; per-store clause off -> 1 red.
+- 12 GB python (pid 20127, not mine; probably the benchmark trial) OOM-killed while my two pytest runs were on: tell coordinator. Rename of six tables (sed in models.py) makes coll.py right.
+- six-table rename patch tried (verify-tablesv2-six.patch): 409 passed, 12 failed, all tests that build a name by prefix; run stopped by me in test_tk381/363. Restored.
+- Test gap: with IndexEntity's constraint left under its 0.1.4 name the S1/S6/TK-122 modules pass on PG (18), and create_all on a real 0.1.4 PG database fails (ProgrammingError). The census knows only 0.1.3's names.
+- Separate-id patch: verify-tablesv2-sep.patch, 68 passed in 4 modules. Everything removed: worktree, venvs, cluster.
+# second round 5dfd375
+- vrc pg: no old table changed now (six incl.), up-again by rebuild right. coll.py right.
+- S8 (vt/s8.py both dbs): fine for prune, rollback, rebuild twice, concurrent builds. SILENT: rows deleted by hand (all/one store), catch_up instead of rebuild when up again, PG CACHE 50. PG: app role with USAGE,SELECT on sequences -> build_index InsufficientPrivilege (setval needs UPDATE). Forced race in setval: loser IntegrityError, never low id, then 3 later writers of the table IntegrityError; hammer 0/1500.
+- S7 (vt/s7.py both dbs): refuses old/new cursor and separate id (names idx); no false refusal for other id, never-there, dropped tables; +2 statements per write, time in the noise; AccessShare only, does not wait for an old writer. Role without SELECT on the old cursor: raw InsufficientPrivilege on write and Store open.
+- run.py v013 sqlite/pg, vrc sqlite/pg: bad 0, old tables unchanged, upgrade again by rebuild right. Separate id advice followed literally: right both dbs; `build_index(s,'idx')` (reading "each store" literally) builds an empty index, denies all, no error. Sabotage S7 (1 red), S8 (2 red), in a copy.
+- Doc fixes: index_store_id in step 3; UPDATE on sequences (PG); bitmap-store.md give-up sentence (old rows too); build_index for a store new since going back.

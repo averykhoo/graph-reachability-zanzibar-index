@@ -1,0 +1,2 @@
+{'refused': 20369, 'worlds': 490, 'owc': 17, 'star': 113, 'adds': 7078, 'lookups': 6773, 'oracle': 207728, 'F': 196899, 'T': 10829, 'filtered': 20319, 'bitmaps': 6773, 'objects': 33570, '_solve': 2269, '_evaluate': 15124, '_children': 21148, 'reverse': 1470, 'store UnsupportedByGraphIndex': 210, 'add AdmissionRejected': 599, 'starparent': 4324} 362s last seed 7310699
+rc 0

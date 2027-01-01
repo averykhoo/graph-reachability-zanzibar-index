@@ -1,0 +1,290 @@
+........................................................................ [  7%]
+...............................................F......F...F...F...F...FF [ 14%]
+FF.................FF..FFF.....F.FF..........FF.F....................... [ 22%]
+................F.......F............................................... [ 29%]
+......FF.F....F....FFF..........FF..........FF............F.........F... [ 37%]
+.............F.FFF........F.F...F....................................... [ 44%]
+......................................FFFF..F........................... [ 51%]
+........................................................................ [ 59%]
+.............................................F...F...................... [ 66%]
+........................................................................ [ 74%]
+........................................................................ [ 81%]
+............................................................FF.......... [ 88%]
+........................................................................ [ 96%]
+...................................                                      [100%]
+=================================== FAILURES ===================================
+E   AssertionError: the failure did not land where meant
+    assert [(2, False)] == [(0, True)]
+      
+      At index 0 diff: (2, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   Failed: DID NOT RAISE RuntimeError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:148: Failed: DID NOT RAISE RuntimeError
+E   AssertionError: the failure did not land where meant
+    assert [(2, False)] == [(0, True)]
+      
+      At index 0 diff: (2, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(0, False)] == [(0, True)]
+      
+      At index 0 diff: (0, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(0, False)] == [(0, True)]
+      
+      At index 0 diff: (0, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(2, True)] == [(0, True)]
+      
+      At index 0 diff: (2, True) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(2, True)] == [(0, True)]
+      
+      At index 0 diff: (2, True) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(2, False)] == [(0, True)]
+      
+      At index 0 diff: (2, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: the failure did not land where meant
+    assert [(2, False)] == [(0, True)]
+      
+      At index 0 diff: (2, False) != (0, True)
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_cut_after_send.py:150: AssertionError: the failure did not land where meant
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:178: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:175: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:175: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:175: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:175: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:276: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+------------------------------ Captured log call -------------------------------
+WARNING  zanzibar.graphindex.core:core.py:1575 closure fan-out cap exceeded on a replayed row (async apply or build_index), materialised anyway: 4 closure rows per edge over the limit of 3 for store 'new'
+WARNING  zanzibar.graphindex.core:core.py:1229 closure fan-out cap exceeded on a replayed row (async apply or build_index), materialised anyway: 4 closure rows (0 ancestors x 4 descendants + fringes) over the limit of 3 for store 'old'
+WARNING  zanzibar.graphindex.core:core.py:1229 closure fan-out cap exceeded on a replayed row (async apply or build_index), materialised anyway: 4 closure rows (0 ancestors x 4 descendants + fringes) over the limit of 3 for store 'old'
+WARNING  zanzibar.graphindex.core:core.py:1229 closure fan-out cap exceeded on a replayed row (async apply or build_index), materialised anyway: 4 closure rows (0 ancestors x 4 descendants + fringes) over the limit of 3 for store 'old'
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:305: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:316: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   AssertionError: {('DeltaProcessor', 'adds', 10): 104, ('DeltaProcessor', 'removes', 10): 109, ('DeltaProcessor', 'adds', 30): 104, ('DeltaProcessor', 'removes', 30): 109, ...}
+    assert 104 <= 90
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:535: AssertionError: {('DeltaProcessor', 'adds', 10): 104, ('DeltaProcessor', 'removes', 10): 109, ('DeltaProcessor', 'adds', 30): 104, ('DeltaProcessor', 'removes', 30): 109, ...}
+E   AssertionError: {10: 89, ('map', 10): 6, 30: 89, ('map', 30): 6}
+    assert (89 <= 80)
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:559: AssertionError: {10: 89, ('map', 10): 6, 30: 89, ('map', 30): 6}
+E   AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+      
+      At index 0 diff: 'outbox order differs' != None
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_edge_batches.py:609: AssertionError: assert ('outbox order differs', None) == (None, 'ok')
+E   assert (0, 0) == (2, 0)
+      
+      At index 0 diff: 0 != 2
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_named_scopes.py:325: assert (0, 0) == (2, 0)
+E   Failed: DID NOT RAISE InvariantViolation
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_named_scopes.py:332: Failed: DID NOT RAISE InvariantViolation
+E   AssertionError: assert 'green' == 'wrong deny'
+      
+      - wrong deny
+      + green
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:554: AssertionError: assert 'green' == 'wrong deny'
+E   AssertionError: assert 'green' == 'rows'
+      
+      - rows
+      + green
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:554: AssertionError: assert 'green' == 'rows'
+E   AssertionError: assert 'green' == 'stale ALLOW'
+      
+      - stale ALLOW
+      + green
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:554: AssertionError: assert 'green' == 'stale ALLOW'
+E   assert (1 == 9)
+     +  where 1 = len({(18, 1): <zanzibar.graphindex.overlay.Pair object at 0x7f96dab74340>})
+     +    where {(18, 1): <zanzibar.graphindex.overlay.Pair object at 0x7f96dab74340>} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96da46e990>.changed
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:650: assert (1 == 9)
+E   Failed: DID NOT RAISE InvariantViolation
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:674: Failed: DID NOT RAISE InvariantViolation
+E   Failed: DID NOT RAISE RuntimeError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE RuntimeError
+E   Failed: DID NOT RAISE KeyboardInterrupt
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE KeyboardInterrupt
+E   Failed: DID NOT RAISE RuntimeError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE RuntimeError
+E   Failed: DID NOT RAISE KeyboardInterrupt
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE KeyboardInterrupt
+E   Failed: DID NOT RAISE RuntimeError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE RuntimeError
+E   Failed: DID NOT RAISE KeyboardInterrupt
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:714: Failed: DID NOT RAISE KeyboardInterrupt
+E   assert {}
+     +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96d974f890>.changed
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:772: assert {}
+E   AssertionError: [0, 0]
+    assert ([60, 60] == [60, 60]
+      
+      Use -v to get more diff and (0 > 0) is True)
+     +  where 0 = sum([0, 0])
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:939: AssertionError: [0, 0]
+E   AssertionError: {(6, 'outer'): [75, 89], (6, 'public'): [74, 90], (60, 'outer'): [75, 197], (60, 'public'): [74, 198]}
+    assert [75, 89] == [75, 197]
+      
+      At index 1 diff: 89 != 197
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:1220: AssertionError: {(6, 'outer'): [75, 89], (6, 'public'): [74, 90], (60, 'outer'): [75, 197], (60, 'public'): [74, 198]}
+E   AssertionError: {(6, 'outer'): [61, 72], (6, 'public'): [74, 84], (60, 'outer'): [61, 72], (60, 'public'): [74, 84]}
+    assert [61, 72] == [33, 41]
+      
+      At index 0 diff: 61 != 33
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:1220: AssertionError: {(6, 'outer'): [61, 72], (6, 'public'): [74, 84], (60, 'outer'): [61, 72], (60, 'public'): [74, 84]}
+E   AssertionError: {(6, 'outer'): [75, 91], (6, 'public'): [88, 107], (60, 'outer'): [75, 145], (60, 'public'): [88, 161]}
+    assert [75, 91] == [75, 145]
+      
+      At index 1 diff: 91 != 145
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:1220: AssertionError: {(6, 'outer'): [75, 91], (6, 'public'): [88, 107], (60, 'outer'): [75, 145], (60, 'public'): [88, 161]}
+E   AssertionError: {(6, 'outer'): [84, 98], (6, 'public'): [95, 115], (60, 'outer'): [84, 152], (60, 'public'): [95, 169]}
+    assert [84, 98] == [84, 152]
+      
+      At index 1 diff: 98 != 152
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_overlay.py:1220: AssertionError: {(6, 'outer'): [84, 98], (6, 'public'): [95, 115], (60, 'outer'): [84, 152], (60, 'public'): [95, 169]}
+E   AssertionError: assert ['5 documents...y statements'] == []
+      
+      Left contains 2 more items, first extra item: '5 documents: too many statements'
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_scope_counts.py:121: AssertionError: assert ['5 documents...y statements'] == []
+E   AssertionError: assert ['5 documents...y statements'] == ['5 documents...rson per key']
+      
+      At index 2 diff: '5 documents: too many statements' != '10 documents: the count depends on who is already there'
+      Left contains 2 more items, first extra item: '10 documents: not one person per key'
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_scope_counts.py:132: AssertionError: assert ['5 documents...y statements'] == ['5 documents...rson per key']
+E   assert (None is not None)
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_scope_fuzz.py:154: assert (None is not None)
+E   assert ({})
+     +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96d9ec4690>.changed
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_write_seams.py:59: assert ({})
+E   AssertionError: Regex pattern did not match.
+      Expected regex: 'group:g1#member'
+      Actual message: 'assert ({})\n +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96d9ec5a90>.changed'
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_write_seams.py:69: AssertionError: Regex pattern did not match.
+E   assert {}
+     +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96db65ead0>.changed
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_write_seams.py:135: assert {}
+E   assert {}
+     +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96db65ead0>.changed
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_write_seams.py:135: assert {}
+E   assert {}
+     +  where {} = <zanzibar.graphindex.overlay.Overlay object at 0x7f96db65ead0>.dead
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk349_write_seams.py:202: assert {}
+E   Failed: DID NOT RAISE AssertionError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk372_count_referee.py:400: Failed: DID NOT RAISE AssertionError
+E   Failed: DID NOT RAISE AssertionError
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk372_count_referee.py:400: Failed: DID NOT RAISE AssertionError
+E   AssertionError: 81
+    assert 81 <= 7
+     +  where 81 = max([81])
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk383_outbox_chunks.py:202: AssertionError: 81
+E   AssertionError: assert ['b'] == ['b', 'c']
+      
+      Right contains one more item: 'c'
+      Use -v to get more diff
+/tmp/claude-0/s/568974596689/scratchpad/wt/bulkspike/tests/test_tk383_outbox_chunks.py:234: AssertionError: assert ['b'] == ['b', 'c']
+BULK {'blocks': 271632, 'flushes': 29827, 'flips': 83996, 'in_rows': 66831, 'out_rows': 49113, 'distinct_sets': 29134, 'rows_heard': 87706, 'keys': 26096, 'fallback_people': 106}
+=========================== short test summary info ============================
+FAILED tests/test_tk349_cut_after_send.py::test_a_write_cut_off_between_two_steps_of_an_edge_is_not_committed[g joins h-all waits]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial not waited for-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial cleared by a failure-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[steps not marked-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_each_broken_rule_lets_half_an_edge_in[partial seen by neither the handler nor waiting-g joins h]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g joins h-False]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g joins h-True]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g leaves h-False]
+FAILED tests/test_tk349_cut_after_send.py::test_the_node_counts_are_part_of_the_edge[g leaves h-True]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people join a folder two documents are shared with]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[a second road to a document people already reach]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people leave and their nodes go]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[three people leave and their nodes stay]
+FAILED tests/test_tk349_edge_batches.py::test_a_batch_leaves_what_one_edge_at_a_time_leaves[one of two roads to a document closes]
+FAILED tests/test_tk349_edge_batches.py::test_the_fan_out_cap_bounds_one_edge_not_the_sum
+FAILED tests/test_tk349_edge_batches.py::test_a_replay_over_the_cap_is_written_with_a_warning
+FAILED tests/test_tk349_edge_batches.py::test_the_path_count_limit_is_asked_before_the_first_write
+FAILED tests/test_tk349_edge_batches.py::test_the_statements_do_not_grow_with_the_people
+FAILED tests/test_tk349_edge_batches.py::test_many_people_who_go_are_looked_up_together
+FAILED tests/test_tk349_edge_batches.py::test_no_statement_takes_more_ids_than_the_limit
+FAILED tests/test_tk349_named_scopes.py::test_each_missed_name_is_a_wrong_answer[fan_out_the_first_row_only]
+FAILED tests/test_tk349_named_scopes.py::test_the_fixpoint_tier_judges_the_scopes
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[flips sent during the cascade not heard]
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[recorded subjects asked of the database]
+FAILED tests/test_tk349_overlay.py::test_each_broken_rule_is_seen[waiting rows left out of what a node reaches]
+FAILED tests/test_tk349_overlay.py::test_a_statement_of_the_caller_inside_an_open_call_sees_the_rows
+FAILED tests/test_tk349_overlay.py::test_a_commit_inside_an_open_call_is_refused
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[public-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[public-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[one call-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[one call-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[sent in parts-_set-RuntimeError]
+FAILED tests/test_tk349_overlay.py::test_a_write_cut_off_half_way_cannot_be_committed[sent in parts-_set-KeyboardInterrupt]
+FAILED tests/test_tk349_overlay.py::test_an_overlay_left_behind_is_not_used_by_a_later_transaction
+FAILED tests/test_tk349_overlay.py::test_a_group_leaves_more_documents_than_memory_holds[True]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[one person, many documents]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[many people on one document]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[a folder that leads to many documents]
+FAILED tests/test_tk349_overlay.py::test_the_statements_do_not_grow_with_the_rows[many pages below one]
+FAILED tests/test_tk349_scope_counts.py::test_a_team_add_re_evaluates_only_the_person_who_joined
+FAILED tests/test_tk349_scope_counts.py::test_the_count_sees_whole_object_scopes
+FAILED tests/test_tk349_scope_fuzz.py::test_the_fuzz_sees_a_missed_name - ass...
+FAILED tests/test_tk349_write_seams.py::test_a_lookup_sees_the_rows_that_wait
+FAILED tests/test_tk349_write_seams.py::test_sabotage_a_lookup_reads_past_what_waits
+FAILED tests/test_tk349_write_seams.py::test_a_build_inside_a_call_and_writes_after_it[full]
+FAILED tests/test_tk349_write_seams.py::test_a_build_inside_a_call_and_writes_after_it[residue]
+FAILED tests/test_tk349_write_seams.py::test_a_build_between_the_nodes_of_a_write
+FAILED tests/test_tk372_count_referee.py::test_sabotage[a stored path count one too low]
+FAILED tests/test_tk372_count_referee.py::test_sabotage[the store loses a pair]
+FAILED tests/test_tk383_outbox_chunks.py::test_no_chunk_is_longer_than_asked_and_every_flip_is_mapped
+FAILED tests/test_tk383_outbox_chunks.py::test_what_is_heard_is_fixed_by_the_call_and_not_by_the_loop
+51 failed, 920 passed in 1372.01s (0:22:52)

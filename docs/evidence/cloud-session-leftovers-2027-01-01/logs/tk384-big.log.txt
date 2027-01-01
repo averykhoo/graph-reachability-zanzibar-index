@@ -1,0 +1,6 @@
+1 answers 3 set engine equal True oracle bad 0 statements 13
+899 answers 3889 set engine equal True oracle bad 0 statements 36
+900 answers 3857 set engine equal True oracle bad 0 statements 37
+901 answers 3898 set engine equal True oracle bad 0 statements 37
+2100 answers 8999 set engine equal True oracle bad 0 statements 53
+rc 0

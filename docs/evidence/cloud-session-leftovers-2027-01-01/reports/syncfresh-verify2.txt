@@ -1,0 +1,14 @@
+# TK-390 third look, d698def: FIX FIRST (small; patch syncfresh/verify3-fix.patch)
+- src diff against 141d64a read line by line: no plant left (READ).
+- test_tk390 (RUN): 66 passed SQLite, 67 passed PG, each on SQLAlchemy 2.1.10 and 2.0.59.
+- (1) old sequences ok; exceptions (StaleRead, ForeignToken, driver error, KeyboardInterrupt, also in a rebuild) leave none open. Store reads leave one open, as on 141d64a.
+- (2) loaded/detached/pending unchanged. REGRESSIONS: control_fully session on a Connection: check rolls back the caller's transaction; bind=other + binds={SQLModel: e}: TupleSource() raises "no such table: zanzibar_tuple_log".
+- (3) falsely not busy: session bound to a Connection of a StaticPool; other session's write lost. Else right.
+- (4) listener + shared connection: the refused bare check ALSO rolls back the other session's write; its commit() then reports success. Not reachable from the documented setups. Findings doc understates it.
+- (5) 370 histories; 2 bad on SQLite, "database is locked", same on 141d64a (harness). Known limit, same on 141d64a: own write committed into an outer Connection transaction then rolled back = stale ALLOW on a bare TupleSource.
+- Patched: test_tk390 69/70 passed on both SQLAlchemy versions; 13 store modules 371 passed SQLite, 368 passed 3 skipped PG.
+- Probes: syncfresh/v3/{q12,pools,q4,binds,outer,fuzz3,sab}.py
+
+# Final look, bbc75da: MERGE
+- source.py vs d698def = the patch + the bare/tokened split; no plant. 81 passed SQLite, 81 passed 1 skipped PG; histories 45 SQLite + 30 PG, 0 bad.
+- Leftover (same or worse on 141d64a): shared connection, another session's UNCOMMITTED grant read by a tokened check, then their rollback: stale ALLOW until this session's transaction ends (141d64a: for good). Probe syncfresh/v3/shared.py.

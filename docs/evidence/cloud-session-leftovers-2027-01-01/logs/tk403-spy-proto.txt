@@ -1,0 +1,4 @@
+jira0.05 [a big group gets a project] insert proto=True flips=4771525 cpu=94.70 wall=102.15 us/pair=21.4 stmts=10498 sql_s=15.31 rss_base=301 extra_mb=295
+    proto: {'blocks': 6, 'flushes': 425, 'flips': 4771521, 'in_rows': 25779, 'out_rows': 450624, 'distinct_sets': 5538, 'rows_heard': 1580255, 'keys': 13039}
+jira0.05 [a big group gets a project] delete proto=True flips=4771525 cpu=147.12 wall=158.28 us/pair=33.2 stmts=44598 sql_s=17.24 rss_base=497 extra_mb=95
+    proto: {'blocks': 6, 'flushes': 425, 'flips': 4771521, 'in_rows': 25779, 'out_rows': 450624, 'distinct_sets': 5538, 'rows_heard': 1580256, 'keys': 13039}

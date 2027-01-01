@@ -1,0 +1,2 @@
+{'refused': 22605, 'worlds': 500, 'other session': 6060, 'checks': 700640, 'F': 645527, 'T': 55113, 'objects': 55123, '_solve': 4703, '_evaluate': 23106, '_children': 32831, 'starparent': 4412, 'after cascade': 10000, 'inside call': 12598, 'in savepoint': 5193, 'after savepoint rollback': 6924, 'other session, uncommitted beside': 5000, 'after rollback': 1984, 'before cascade': 3850, 'rejected': 436} 743s last 8420499
+rc 0

@@ -29,7 +29,7 @@ then re-rank once at the close (`context-engine task promote <id> <pri>`).
 
 ## Still owed
 
-The list in `docs/handoff-cloud-session-2026-12-26.md` § Order of work.
+The board, under TK-334; the open pause record lists what session 2026-12-26a deferred.
 
 ## Next session
 

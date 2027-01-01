@@ -1,0 +1,49 @@
+jira0.05 [a big group gets a project] insert proto=False flips=4771525 cpu=276.92 wall=277.65 us/pair=58.2 stmts=18078 sql_s=22.17 rss_base=301 extra_mb=143
+jira0.05 [a big group gets a project] delete proto=False flips=4771525 cpu=331.53 wall=332.21 us/pair=69.6 stmts=20956 sql_s=26.75 rss_base=408 extra_mb=70
+== insert 18077
+     2532 select reach_in_v2               _block<block<_add<read_block
+     1785 SELECT node_v2                   _select_nodes<find<node<_write_derived_people
+     1785 SELECT reach_out_v2              sizes<read_sizes<read_out<paths_out
+     1785 SELECT reach_out_v2              _outs<out_of<read_out<paths_out
+     1088 select reach_out_v2              _apply_out<apply<_apply<send_new
+     1083 select reach_in_v2               _apply_in<apply<_apply<send_new
+      990 SELECT node_v2                   _select_nodes<find<_read<evaluate
+      940 SELECT delta_outbox_v2           _outbox_chunk<_chunks<_keys_heard<_run_cascade
+      686 select reach_in_v2               _counted<_block<block<_add
+      603 INSERT reach_in_v2               _apply_in<apply<_apply<send_new
+      600 select reach_in_v2               _apply_in<apply<_apply<send_stored
+      591 SELECT reach_family_v2           _family_rows<_apply_out<apply<_apply
+      591 INSERT reach_out_v2              _apply_out<apply<_apply<send_new
+      455 SELECT residue_v2                read_records<_read<evaluate<_evaluate_stratum
+      452 SELECT reach_out_v2              sizes<read_sizes<read_out<_read
+      452 SELECT reach_out_v2              _outs<out_of<read_out<_read
+      312 INSERT reach_in_v2               _apply_in<apply<_apply<send_stored
+      225 SELECT reach_in_v2               direct_into<read_direct<_read_structure<_read
+      214 SELECT node_v2                   _select_nodes<find<_read_structure<_read
+      128 select reach_out_v2              _block<block<_add<read_block
+      115 INSERT delta_outbox_v2           put<_send_flips<send<room
+      109 SELECT node_v2                   know<send<room<_change_paths
+== delete 20955
+     2157 select reach_in_v2               _block<block<_add<read_block
+     2097 SELECT reach_in_v2               direct_counts_into<held_directly<_has_incoming_direct_edge<_demote_released_node
+     2004 select reach_in_v2               _counted<_block<block<_add
+     1395 SELECT residue_v2                read_records<record<_demote_released_node<_gc_public_node_locked
+     1368 SELECT node_v2                   _select_nodes<find<node<_resolve
+     1365 SELECT reach_out_v2              sizes<read_sizes<read_out<paths_out
+     1365 SELECT reach_out_v2              _outs<out_of<read_out<paths_out
+     1078 select reach_in_v2               _apply_in<apply<_apply<send_stored
+     1074 select reach_out_v2              _apply_out<apply<_apply<send_stored
+      938 SELECT delta_outbox_v2           _outbox_chunk<_chunks<_keys_heard<_run_cascade
+      906 SELECT residue_by_subject_v2     _first_named<recorders<recorded<_any_residue_reference
+      852 SELECT node_v2                   _select_nodes<find<_read<evaluate
+      598 INSERT reach_in_v2               _apply_in<apply<_apply<send_stored
+      580 SELECT reach_family_v2           _family_rows<_apply_out<apply<_apply
+      580 INSERT reach_out_v2              _apply_out<apply<_apply<send_stored
+      452 SELECT reach_out_v2              sizes<read_sizes<read_out<_read
+      452 SELECT reach_out_v2              _outs<out_of<read_out<_read
+      405 SELECT residue_v2                read_records<_read<evaluate<_evaluate_stratum
+      216 SELECT reach_in_v2               direct_into<read_direct<_read_structure<_read
+      205 SELECT node_v2                   _select_nodes<find<_read_structure<_read
+      128 select reach_out_v2              _block<block<_add<read_block
+      118 INSERT delta_outbox_v2           put<_send_flips<send<room
+      109 SELECT node_v2                   know<send<room<_change_paths

@@ -1,0 +1,12 @@
+# verify TK-388 (7c14910)
+- F1 (bypass, $S/v388/bypass.py): ReachabilityIndex is exported in zanzibar.graphindex.__all__; ReachabilityIndex(session,'a').add_edge('...','user','evil','can_view','doc','1') on the SAME session as an open Store(paranoia=full), sets: commits, check True. rows at full: refused by I5. All of residue: commits on both.
+- w_all/w_any/star routes give no ALLOW; core.remove_node commits on both forms (same as before), no ALLOW seen.
+- F1 fix prototyped in a scratch copy: WildcardIndex also records families in session.info by store id, core falls back to it: bare index on the same session refused at residue+full; a session with no facade still commits.
+- F2: sabotage "block remove (_write_people, add=False) leaves _writing_derived open" survives: 80 passed (tk388, tk349, outbox, invariants_derived).
+- F3: sabotage "object type ignored in _refuse_stray_family" survives: 80 passed (would false-refuse a plain relation sharing a derived one's name).
+- F4: dead reach_out/reach_in row naming only a ROW store's node: neither store reports (orph.py).
+- Author sabotages repeated: block funnel 7 failed/73; no window on single remove 2/78; unowned ids passed 1/79. Mine: block add leaves window open 2/78; star nodes refused too 80 passed (moot: [T:*#derived] is UnsupportedByGraphIndex).
+- tk388+371+389: SQLite 148 passed, PG 148 passed. tk349+outbox+inv_derived+tk370 SQLite 116 passed; tk28 sabotage/derived_mark 25 passed.
+- Fuzz: SQLite 90s 29 seeds 18630 q; PG 90s 16 seeds 10530 q; star-userset variant 75s 8 seeds 4860, PG 60s 5 seeds 3240. No refusal, no difference.
+- Statements base vs commit: count and SQL text identical, 12 of 12 (form x level x db).
+- Re-check 8256944: F1-F3 closed; note.py; F2/F3 mutations 1 failed/85 passed each; fuzz SQLite 7 seeds 4590 q, PG 4 seeds 2565 q clean; merge a1aaf44 == auto-merge. Leftover: store remade plain by another session, bare index on old session refused until a facade is opened (fails closed).

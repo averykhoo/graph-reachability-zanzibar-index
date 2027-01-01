@@ -1,0 +1,30 @@
+jira0.05 [a big group gets a project] insert proto=False flips=4771525 cpu=209.54 wall=210.10 us/pair=44.0 stmts=18078 sql_s=15.43 rss_base=301 extra_mb=144
+jira0.05 [a big group gets a project] delete proto=False flips=4771525 cpu=226.92 wall=227.35 us/pair=47.6 stmts=20956 sql_s=15.69 rss_base=409 extra_mb=70
+jira0.05 [a big group gets a project] insert proto=True flips=4771525 cpu=89.01 wall=89.37 us/pair=18.7 stmts=10498 sql_s=13.44 rss_base=301 extra_mb=296
+    proto: {'blocks': 6, 'flushes': 425, 'flips': 4771521, 'in_rows': 25779, 'out_rows': 450624, 'distinct_sets': 5538, 'rows_heard': 1580255, 'keys': 13039}
+jira0.05 [a big group gets a project] delete proto=True flips=4771525 cpu=149.46 wall=149.87 us/pair=31.4 stmts=44598 sql_s=16.00 rss_base=517 extra_mb=75
+    proto: {'blocks': 6, 'flushes': 425, 'flips': 4771521, 'in_rows': 25779, 'out_rows': 450624, 'distinct_sets': 5538, 'rows_heard': 1580256, 'keys': 13039}
+jira0.05 [one person joins a small group] insert proto=False flips=2672 cpu=0.97 wall=0.97 us/pair=364.3 stmts=232 sql_s=0.07 rss_base=301 extra_mb=24
+jira0.05 [one person joins a small group] delete proto=False flips=2672 cpu=1.11 wall=1.21 us/pair=452.0 stmts=245 sql_s=0.07 rss_base=325 extra_mb=3
+jira0.05 [one person joins a small group] insert proto=True flips=2672 cpu=1.06 wall=1.06 us/pair=398.6 stmts=336 sql_s=0.08 rss_base=301 extra_mb=23
+    proto: {'blocks': 1, 'flushes': 8, 'flips': 2671, 'in_rows': 2675, 'out_rows': 213, 'distinct_sets': 8, 'rows_heard': 254, 'keys': 2417}
+jira0.05 [one person joins a small group] delete proto=True flips=2672 cpu=1.38 wall=1.49 us/pair=556.5 stmts=2766 sql_s=0.11 rss_base=324 extra_mb=2
+    proto: {'blocks': 1, 'flushes': 7, 'flips': 2671, 'in_rows': 2675, 'out_rows': 213, 'distinct_sets': 7, 'rows_heard': 255, 'keys': 2417}
+confluence0.05-r0.05 [a big group gets a space] insert proto=False flips=585850 cpu=25.18 wall=25.28 us/pair=43.2 stmts=4993 sql_s=1.79 rss_base=283 extra_mb=99
+confluence0.05-r0.05 [a big group gets a space] delete proto=False flips=585850 cpu=26.52 wall=26.59 us/pair=45.4 stmts=4220 sql_s=1.89 rss_base=359 extra_mb=22
+confluence0.05-r0.05 [a big group gets a space] insert proto=True flips=585850 cpu=13.82 wall=13.93 us/pair=23.8 stmts=1643 sql_s=1.72 rss_base=284 extra_mb=128
+    proto: {'blocks': 2, 'flushes': 24, 'flips': 585848, 'in_rows': 2889, 'out_rows': 47414, 'distinct_sets': 272, 'rows_heard': 513, 'keys': 2887}
+confluence0.05-r0.05 [a big group gets a space] delete proto=True flips=585850 cpu=14.90 wall=14.96 us/pair=25.5 stmts=4822 sql_s=1.84 rss_base=393 extra_mb=10
+    proto: {'blocks': 2, 'flushes': 34, 'flips': 585848, 'in_rows': 2889, 'out_rows': 67777, 'distinct_sets': 318, 'rows_heard': 514, 'keys': 2887}
+confluence0.05-r0.05 [a page is restricted] insert proto=False flips=143314 cpu=8.10 wall=8.16 us/pair=57.0 stmts=5291 sql_s=0.65 rss_base=283 extra_mb=82
+confluence0.05-r0.05 [a page is restricted] delete proto=False flips=143314 cpu=9.04 wall=9.07 us/pair=63.3 stmts=9583 sql_s=0.77 rss_base=346 extra_mb=17
+confluence0.05-r0.05 [a page is restricted] insert proto=True flips=143314 cpu=6.00 wall=6.06 us/pair=42.3 stmts=8530 sql_s=0.76 rss_base=284 extra_mb=31
+    proto: {'keys': 4355, 'flushes': 41, 'flips': 143300, 'in_rows': 4355, 'out_rows': 9343, 'distinct_sets': 118}
+confluence0.05-r0.05 [a page is restricted] delete proto=True flips=143314 cpu=7.30 wall=7.33 us/pair=51.2 stmts=11792 sql_s=0.83 rss_base=315 extra_mb=5
+    proto: {'keys': 4355, 'flushes': 37, 'flips': 143300, 'in_rows': 4355, 'out_rows': 5962, 'distinct_sets': 107}
+confluence0.05-r0.05 [one person joins a small group] insert proto=False flips=1284 cpu=1.15 wall=1.15 us/pair=893.0 stmts=445 sql_s=0.07 rss_base=284 extra_mb=16
+confluence0.05-r0.05 [one person joins a small group] delete proto=False flips=1284 cpu=1.11 wall=1.11 us/pair=865.9 stmts=451 sql_s=0.08 rss_base=300 extra_mb=1
+confluence0.05-r0.05 [one person joins a small group] insert proto=True flips=1284 cpu=1.31 wall=1.31 us/pair=1017.5 stmts=792 sql_s=0.10 rss_base=284 extra_mb=9
+    proto: {'keys': 1179, 'flushes': 21, 'flips': 1179, 'in_rows': 1179, 'out_rows': 94, 'distinct_sets': 21}
+confluence0.05-r0.05 [one person joins a small group] delete proto=True flips=1284 cpu=1.38 wall=1.38 us/pair=1073.9 stmts=2034 sql_s=0.12 rss_base=293 extra_mb=1
+    proto: {'keys': 1179, 'flushes': 22, 'flips': 1179, 'in_rows': 1179, 'out_rows': 94, 'distinct_sets': 22}

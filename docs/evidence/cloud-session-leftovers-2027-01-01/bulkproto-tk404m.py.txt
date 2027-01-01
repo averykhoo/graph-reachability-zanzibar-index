@@ -1,0 +1,522 @@
+"""PROTOTYPE (TK-403 design spike, ported onto f7cc6d5 for TK-404 step 5), not for merge: the
+wide write as sets.
+
+``install()`` patches five places of the shipped code; ``uninstall()`` undoes it.
+
+* ``ReachabilityIndex._change_edges_from_unreached`` (the derived edges of a cascade): the pair
+  changes of a key are kept as (object, subject chunk) -> (set of subjects, paths, direct), until
+  the phase of ``blocks._write`` (additions, then removals) ends.
+* ``Overlay.change_block`` (a rectangle of the closure), for a block of at least ``MIN_BLOCK``
+  pairs, written at once.
+* a flush: ``reach_in`` rows by plane arithmetic, ``reach_out`` / ``reach_where`` by the shipped
+  ``PairSets._apply_out``, node counts once a node, and the flips handed to the cascade's memory
+  (``unheard``) a set of subjects at a time. The cascade hears them as it hears any other.
+
+NOT handled, falls back to the shipped per-pair code: a derived write whose subjects are not bare
+concrete people that nothing reaches, or whose object type is crossable or object shape bridged;
+``change_direct``; ``clear_block`` (node removal). Gaps: ``PathCountExceeded`` is raised while
+writing, with its own message; rows pending between two flushes do not mark the overlay as
+waiting, so a call cut there is not refused by the overlay.
+"""
+from __future__ import annotations
+
+import itertools
+import os
+from collections import Counter, defaultdict
+
+from pyroaring import BitMap, FrozenBitMap
+
+from . import blocks, core, unheard
+from .invariants import InvariantViolation, heard_set, note_edge_flips
+from .overlay import Overlay
+from .pairsets import InRow, decode_in, encode_in, _IN
+
+MIN_BLOCK = int(os.environ.get('BULK_MIN_BLOCK', '256'))
+MIN_PEOPLE = int(os.environ.get('BULK_MIN_PEOPLE', '32'))    # a key with fewer: the shipped path
+FLUSH_AT = int(os.environ.get('BULK_FLUSH_AT', str(4_000_000)))     # pending pair changes
+STATS: Counter = Counter()
+_saved: dict = {}
+
+
+def report() -> str:
+    out = dict(STATS)
+    STATS.clear()
+    return str(out)
+
+
+class Pending:
+    def __init__(self):
+        self.rows: dict = defaultdict(list)      # (object, chunk) -> [(BitMap offsets, paths, direct)]
+        self.nodes: Counter = Counter()          # node id -> change of reference_count
+        self.pairs = 0
+
+
+def pending(m: Overlay) -> Pending:
+    p = getattr(m, '_bulk', None)
+    if p is None:
+        p = m._bulk = Pending()
+    return p
+
+
+# ---- plane arithmetic on one reach_in row -------------------------------------------------
+
+def _plane(planes: list, i: int) -> BitMap:
+    while len(planes) <= i:
+        planes.append(BitMap())
+    return planes[i]
+
+
+def _add_const(planes: list, who: BitMap, k: int) -> None:
+    """Add ``k`` to the plane-coded number of every member of ``who``."""
+    carry = BitMap()
+    i = 0
+    while (k >> i) or carry:
+        a = _plane(planes, i)
+        ai = a & who
+        if k >> i & 1:
+            total = who - ai - carry | (ai & carry)     # a + 1 + carry
+            out = ai | carry
+        else:
+            total = ai ^ carry
+            out = ai & carry
+        a -= who
+        a |= total
+        carry = out
+        i += 1
+    while planes and not planes[-1]:
+        planes.pop()
+
+
+def _sub_const(planes: list, who: BitMap, k: int) -> None:
+    """Subtract ``k`` from every member of ``who``; each must hold at least ``k``."""
+    borrow = BitMap()
+    i = 0
+    while (k >> i) or borrow:
+        a = _plane(planes, i)
+        ai = a & who
+        if k >> i & 1:
+            total = who - ai - borrow | (ai & borrow)    # a - 1 - borrow
+            out = who - ai | borrow
+        else:
+            total = ai ^ borrow
+            out = borrow - ai
+        a -= who
+        a |= total
+        borrow = out
+        i += 1
+        if i > 40:
+            raise InvariantViolation('a path count would go below zero')
+    while planes and not planes[-1]:
+        planes.pop()
+
+
+def _equal(planes: list, who: BitMap, value: int) -> BitMap:
+    """Those of ``who`` whose plane-coded number is ``value``."""
+    if value >> len(planes):
+        return BitMap()
+    out = who.copy()
+    for i, p in enumerate(planes):
+        out = out & p if value >> i & 1 else out - p
+    return out
+
+
+def _less(planes: list, who: BitMap, value: int) -> BitMap:
+    """Those of ``who`` whose plane-coded number is below ``value``."""
+    if value >> len(planes):
+        return who.copy()
+    less, same = BitMap(), who.copy()
+    for i in range(len(planes) - 1, -1, -1):
+        if value >> i & 1:
+            less |= same - planes[i]
+            same &= planes[i]
+        else:
+            same -= planes[i]
+    return less
+
+
+def _greater(a: list, b: list, who: BitMap) -> BitMap:
+    """Those of ``who`` whose number in ``a`` is above the one in ``b``."""
+    more, same = BitMap(), who.copy()
+    for i in range(max(len(a), len(b)) - 1, -1, -1):
+        x = a[i] if i < len(a) else BitMap()
+        y = b[i] if i < len(b) else BitMap()
+        more |= same & (x - y)
+        same -= x ^ y
+    return more
+
+
+def change_row(row: InRow, who: BitMap, paths: int, direct: int) -> tuple[BitMap, BitMap]:
+    """``paths`` more paths and ``direct`` more direct edges (both signed, same sign) on every
+    member of ``who``. Returns ``(appeared, went)``."""
+    appeared = went = BitMap()
+    if paths > 0:
+        appeared = who - row.members
+        old = who & row.members
+        if old:
+            _add_const(row.paths, old, paths)
+        if appeared and paths > 1:
+            _add_const(row.paths, appeared, paths - 1)
+        row.members |= who
+        if direct:
+            if direct < 0:
+                raise InvariantViolation('mixed signs')
+            fresh, had = who - row.direct, who & row.direct
+            if had:
+                _add_const(row.directs, had, direct)
+            if fresh and direct > 1:
+                _add_const(row.directs, fresh, direct - 1)
+            row.direct |= who
+    else:
+        k = -paths
+        if not who <= row.members:
+            raise InvariantViolation('a path count would go below zero')
+        if _less(row.paths, who, k - 1):
+            raise InvariantViolation('a path count would go below zero')
+        went = _equal(row.paths, who, k - 1)
+        if direct:
+            d = -direct
+            if not who <= row.direct or _less(row.directs, who, d - 1):
+                raise InvariantViolation('a direct count would go below zero')
+            lost = _equal(row.directs, who, d - 1)
+            if who - lost:
+                _sub_const(row.directs, who - lost, d)
+            for q in row.directs:
+                q -= lost
+            row.direct -= lost
+        stay = who - went
+        if stay:
+            _sub_const(row.paths, stay, k)
+        for p in row.paths:
+            p -= went
+        row.members -= went
+        if went & row.direct:
+            raise InvariantViolation('direct edge left on a pair with no path')
+    while row.paths and not row.paths[-1]:
+        row.paths.pop()
+    while row.directs and not row.directs[-1]:
+        row.directs.pop()
+    if paths > 0 and who - _less(row.paths, who, core.MAX_PATH_COUNT):
+        raise core.PathCountExceeded('path count past the bound (prototype: found while writing)')
+    # I1: the direct count is at most the path count, for every member just touched
+    if row.direct and (direct or paths < 0):
+        here = who & row.direct
+        if here and _greater(row.directs, row.paths, here):
+            raise InvariantViolation('I1 violated: indirect_edge_count < direct_edge_count')
+    return appeared, went
+
+
+# ---- the flush ----------------------------------------------------------------------------
+
+def flush(m: Overlay) -> None:
+    p = getattr(m, '_bulk', None)
+    if p is None or not (p.rows or p.nodes):
+        return
+    m._bulk = Pending()
+    STATS['flushes'] += 1
+    with m.one_change():
+        with m.ours():
+            _flush(m, p)
+
+
+def _flush(m: Overlay, p: Pending) -> None:
+    session, store = m.session, m.store_id
+    writer = m.pairs.writer
+    layout = writer.layout
+    m.send()                 # what the overlay holds first: its rows and mine are then additive
+    m._changing()
+    flips: dict = {}                                    # object -> {+1 / -1: BitMap of subjects}
+    key = (_IN.c.object_id, _IN.c.chunk)
+    for batch in itertools.batched(sorted(p.rows), 500, strict=False):
+        old = {(o, c): body for o, c, body in core.rows_by_key(session, (*key, _IN.c.body), key,
+                                                               batch)}
+        kept, gone = [], []
+        for k in batch:
+            row = decode_in(old[k], layout) if k in old else InRow()
+            base = k[1] << layout.in_bits
+            for who, paths, direct in p.rows[k]:
+                appeared, went = change_row(row, who, paths, direct)
+                for sign, got in ((1, appeared), (-1, went)):
+                    if got:
+                        STATS['flips'] += len(got)
+                        flips.setdefault(k[0], {}).setdefault(sign, BitMap()).update(
+                            got.shift(base) if base else got)
+            if row.members:
+                kept.append((*k, encode_in(row)))
+            else:
+                gone.append(k)
+        STATS['in_rows'] += len(batch)
+        core.upsert_rows(session, _IN, ('object_id', 'chunk', 'body'), ('object_id', 'chunk'), kept)
+        core.delete_by_key(session, _IN, ('object_id', 'chunk'), gone)
+
+    # reach_out: objects that flipped for the same subjects share one mask
+    groups: dict = {}                                   # (sign, subjects) -> [objects]
+    for o, by_sign in flips.items():
+        for sign, got in by_sign.items():
+            groups.setdefault((sign, FrozenBitMap(got)), []).append(o)
+    add: dict = defaultdict(int)
+    cut: dict = defaultdict(int)
+    for (sign, who), objects in groups.items():
+        masks: dict = defaultdict(int)
+        for o in objects:
+            chunk, bit = writer._split_out(o)
+            masks[chunk] |= 1 << bit
+        into = add if sign > 0 else cut
+        for s in who:
+            for chunk, mask in masks.items():
+                into[s, chunk] |= mask
+    writer._apply_out(add, cut, {})
+    STATS['out_rows'] += len(add) + len(cut)
+    STATS['distinct_sets'] += len(groups)
+
+    # the cascade's memory, under the names the nodes have now: before one of them is deleted
+    ids = BitMap()
+    for _sign, who in groups:
+        ids |= who
+    if groups and m.hears:
+        m.know([*ids, *flips])
+        feed_sets(m, groups)
+    for sign, who in groups:                             # the full paranoia tier only
+        for o in groups[sign, who]:
+            note_edge_flips(session, store, ((s, o) for s in who), was_present=sign < 0)
+    nodes = m.load_nodes([i for i, c in p.nodes.items() if c])
+    for i, count in p.nodes.items():
+        if count:
+            m.set_node(nodes[i], count)          # goes out with the next ``send``
+    m.send()
+    forget_pairs(m)
+
+
+def feed_sets(m: Overlay, groups: dict) -> None:
+    """``unheard.add`` of ``(sign, subjects) -> [objects]``: a subject is numbered once, an
+    object takes the numbers in one union."""
+    session, store = m.session, m.store_id
+    unheard.add(session, store, (), m._named)            # the store's set and its listeners
+    have = session.info[unheard._SETS][store]
+    took = heard_set(session, store)
+    number_of: dict = {}
+    for (sign, who), objects in groups.items():
+        numbers = BitMap()
+        for s in who:
+            n = number_of.get(s)
+            if n is None:
+                subject = (s, *m._named(s))
+                n = have.numbers.get(subject)
+                if n is None:
+                    n = len(have.subjects)
+                    have.subjects.append(subject)
+                    have.numbers[subject] = n
+                number_of[s] = n
+            numbers.add(n)
+        for o in objects:
+            predicate, o_type, name = m._named(o)
+            key = (o_type, name, predicate)
+            members = have.objects.get(key)
+            if members is None:
+                have.objects[key] = numbers.copy()
+            else:
+                members |= numbers
+        if took is not None:
+            took.update(((s, o), sign > 0) for o in objects for s in who)
+
+
+def forget_pairs(m: Overlay) -> None:
+    """``Overlay.forget`` of what the flush made stale: the pairs and what was derived from
+    them. Nodes, names and residues it did not touch stay."""
+    if m.torn or m._rows_wait:
+        raise InvariantViolation('rows that were not sent yet cannot be forgotten')
+    for d in (m.by_s, m.by_o, m.full_s, m.full_o, m.direct_o, m.asked, m.reached, m.sizes_o,
+              m.sizes_s, m.in_direct, m.made):
+        d.clear()
+    m.held = 0
+
+
+# ---- patched: the two places that change pairs ---------------------------------------------
+
+def _chunked(m: Overlay, ids) -> list:
+    """``ids`` as ``(subject chunk, BitMap of offsets)``."""
+    bits = m.pairs.writer.layout.in_bits
+    per: dict = defaultdict(list)
+    for i in ids:
+        per[i >> bits].append(i & (1 << bits) - 1)
+    return [(c, BitMap(v)) for c, v in per.items()]
+
+
+def change_block(self: Overlay, subjects, objects, sign: int) -> None:
+    if not self.__dict__.get('_bulk_edge') or len(subjects) * len(objects) < MIN_BLOCK:
+        return _saved['change_block'](self, subjects, objects, sign)
+    STATS['blocks'] += 1
+    p = pending(self)
+    by: dict = defaultdict(list)
+    for s, n in subjects:
+        by[n].append(s)
+    parts = [(n, _chunked(self, ids)) for n, ids in by.items()]
+    for o, to in objects:
+        for n, chunks in parts:
+            for c, who in chunks:
+                p.rows[o, c].append((who, n * to * sign, 0))
+    p.pairs += len(subjects) * len(objects)
+    self.__dict__['_bulk_block'] = True
+
+
+def _add_direct_edge_unsafe(self, subject_id: int, object_id: int, count: int) -> None:
+    with self._write_call() as m:
+        was = m.__dict__.get('_bulk_edge')
+        m.__dict__['_bulk_edge'] = subject_id != object_id     # not the node removal
+        try:
+            _saved['_add_direct_edge_unsafe'](self, subject_id, object_id, count)
+        finally:
+            m.__dict__['_bulk_edge'] = was
+
+
+def _change_paths(self, m, subjects, objects, sign: int) -> None:
+    """A large block of one edge: not cut into pieces of the bound, and written at once (before
+    the caller lowers a node count, which can delete a node)."""
+    if not m.__dict__.get('_bulk_edge') or len(subjects) * len(objects) < MIN_BLOCK:
+        return _saved['_change_paths'](self, m, subjects, objects, sign)
+    if m.__dict__.get('_bulk_phase'):
+        flush(m)
+    m.change_block(subjects, objects, sign)
+    flush(m)
+
+
+def _change_edges_from_unreached(self, subject_ids, object_id: int, count: int) -> None:
+    with self._write_call() as m:
+        if not m.__dict__.get('_bulk_phase') or len(subject_ids) < MIN_PEOPLE:
+            return _saved['_change_edges_from_unreached'](self, subject_ids, object_id, count)
+        if count not in (-1, 1):
+            raise InvariantViolation('direct-edge delta must be exactly -1 or +1')
+        self._refuse_stray_edge(m, object_id)
+        below = self._paths_below(m, subject_ids[0], object_id, count)
+        self._require_live_nodes(m, *subject_ids, object_id)
+        chunks = _chunked(m, subject_ids)
+        if m.changed:
+            m.send()
+        p = pending(m)
+        if count < 0:
+            key = (_IN.c.object_id, _IN.c.chunk)
+            have = {c: body for _o, c, body in core.rows_by_key(
+                self.session, (*key, _IN.c.body), key, [(object_id, c) for c, _ in chunks])}
+            for c, who in chunks:
+                if c not in have or not who <= decode_in(have[c], m.pairs.writer.layout).direct:
+                    base = c << m.pairs.writer.layout.in_bits
+                    there = decode_in(have[c], m.pairs.writer.layout).direct if c in have else BitMap()
+                    self._raise_no_direct_edge(base + (who - there)[0], object_id)
+        with m.one_change():
+            for c, who in chunks:
+                for o, n in below:
+                    p.rows[o, c].append((who, n * count, 0))
+                p.rows[object_id, c].append((who, count, count))
+            for s in subject_ids:
+                p.nodes[s] += count
+            p.nodes[object_id] += count * len(subject_ids)
+            p.pairs += len(subject_ids) * (len(below) + 1)
+        STATS['keys'] += 1
+        if p.pairs > FLUSH_AT:
+            flush(m)
+
+
+def _write(proc, m: Overlay, changes: list) -> set:
+    """Every record, then every new edge, then every edge that goes, then the nodes nobody needs
+    any more. The canonical form of ``DeltaProcessor._record_answers``, step by step.
+
+    ⚠ No node is collected before every record of the piece is stored: a userset that one key
+    drops and another records must live. All additions go before all removals: for a round a key
+    can gain a person who holds no stored tuple any more, and a removal first takes their node.
+    So a move at the path-count bound can be refused that one object at a time accepts.
+    Collection comes last as a precaution (``tests/test_tk349_blocks.py`` has both worlds)."""
+    idx, widx = proc.idx, proc.widx
+    dropped: list[tuple[_Change, set[int]]] = []
+    public: list[Key] = []
+    moved: set[Key] = set()
+    blocks._create_objects(m, changes)
+    for c in changes:
+        t, rel, name = c.key
+        for s, node, excluded in c.recording:
+            if node is None:        # a userset that must be recorded and had no node (2a)
+                node = idx.node(*s, create_if_missing=True, implicit=False)
+                widx._ensure_bridges(node)
+            i = core.persisted_id(node)
+            c.userset_ids.add(i)
+            (c.neg if excluded else c.upos).add(i)
+            if node.implicit:       # (2d) a recorded userset is explicit
+                idx.node(*s, create_if_missing=False, implicit=False)
+        obj = m.find(((rel, t, name, ''),)).get((rel, t, name, ''))
+        old = None if obj is None else m.record(core.persisted_id(obj))
+        before = ((frozenset(), frozenset(), frozenset()) if old is None
+                  else (old.stars, old.neg, old.upos))
+        changed = (c.stars, c.neg, c.upos) != before
+        if changed:
+            proc._store_residue(t, rel, name, c.stars, c.neg, c.upos)
+            gone = (before[1] | before[2]) - (c.neg | c.upos)
+            dropped.append((c, set(gone if c.whole else gone & c.userset_ids)))
+        # A key that GAINS an edge has a node that stays and stays explicit (it has an incoming
+        # direct edge on a derived relation): collecting and demoting it would find nothing.
+        if not c.add and (changed or c.remove or c.add_gone):
+            public.append(c.key)
+        if changed or c.add or c.remove or c.add_gone:
+            moved.add(c.key)
+
+    for add in (True, False):
+        m.__dict__['_bulk_phase'] = True
+        try:
+            for c in changes:
+                t, rel, name = c.key
+                for s in sorted(c.add_gone) if add else ():
+                    proc._write_derived(s, t, rel, name, add=True)
+                ids = c.add if add else c.remove
+                if ids:
+                    people = sorted((c.nodes[i] for i in ids),
+                                    key=lambda n: (n.predicate, n.type, n.name))
+                    proc._write_derived_people(people, c.key, add)
+        finally:
+            m.__dict__['_bulk_phase'] = False
+        flush(m)
+
+    for _c, gone_ids in dropped:
+        for i in sorted(gone_ids):
+            proc._gc_subject_node(i)
+    for key in public:
+        proc._gc_public_node(*key)
+    return moved
+
+
+def _write_people(self, people, relation, o_type, o_name, add):
+    """A bridged object shape reads pairs right after its edges: flush around the old code."""
+    from .overlay import opened
+    m = opened(self.idx.session, self.idx.store_id)
+    if m is not None and m.__dict__.get('_bulk_phase') and self._bridge_degree((o_type, relation)):
+        STATS['fallback_bridged'] += 1
+        flush(m)
+        m.__dict__['_bulk_phase'] = False
+        try:
+            return _saved['_write_people'](self, people, relation, o_type, o_name, add)
+        finally:
+            m.__dict__['_bulk_phase'] = True
+    got = _saved['_write_people'](self, people, relation, o_type, o_name, add)
+    if not got:
+        STATS['fallback_people'] += 1
+        if m is not None:
+            flush(m)
+    return got
+
+
+def install() -> None:
+    from .wildcard import WildcardIndex
+    if _saved:
+        return
+    R = core.ReachabilityIndex
+    for owner, name, new in ((Overlay, 'change_block', change_block),
+                             (R, '_add_direct_edge_unsafe', _add_direct_edge_unsafe),
+                             (R, '_change_paths', _change_paths),
+                             (R, '_change_edges_from_unreached', _change_edges_from_unreached),
+                             (blocks, '_write', _write),
+                             (WildcardIndex, '_write_people', _write_people)):
+        _saved[name] = getattr(owner, name)
+        _saved[name + '@'] = owner
+        setattr(owner, name, new)
+
+
+def uninstall() -> None:
+    for name in [n for n in _saved if not n.endswith('@')]:
+        setattr(_saved[name + '@'], name, _saved[name])
+    _saved.clear()
