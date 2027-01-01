@@ -11,6 +11,9 @@ replaces this one.
 * **The patch holds a fix for it** (`selfsets.py::SelfSets._star_holds`) and its tests, stopped half way: the fix has
   NOT been verified, no test run is recorded for it, and the floors are not recounted.
 
+* `author/` holds the builder's throw-away scripts as they were when it was stopped (`unmade.py` and `s50257.py` are
+  about finding 2; `ref.py` tries the referee of the new benchmark row). Paths in them point into the container.
+
 Next action: apply the patch, run `tests/test_tk384_self_sets.py`; write the test for finding 2 (`implicit_keys`) if it
 is not there; the dated note in the patch's README; then have `verifier/camp.py` and `camp2.py` run again by someone
 other than the author; then floors, lints, merge, gate. After that run the graph cells of Confluence again for the
