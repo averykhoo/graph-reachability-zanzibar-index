@@ -798,7 +798,9 @@ MIN_CONF_ALL=1297
 #   went: 106 of tests/test_tasktool.py, 2 params of tests/test_read_scope_guard.py, 1 of
 #   tests/test_handoff_lint_warn_budget.py, 1 renamed in tests/test_tk130_handoff_size_caps.py. 2 came in the latter.
 #   No server-backed module changed, so the pg floors stand.
-MIN_TESTS_ALL=8460
+# RAISED 2027-01-01 (TK-384, set lookups): 8449 -> 8469, `pytest tests/ -q --collect-only` on this tree; the new
+#   tests/test_tk384_self_sets.py, less one test of tests/test_tk349_lookup_once.py that had nothing left to pin.
+MIN_TESTS_ALL=8469
 
 # XFAIL BUDGET for `tests/` (and ONLY for `tests/`).
 #
@@ -945,8 +947,11 @@ MAX_TESTS_SKIPPED_ON_RDBMS=4
 # LOWERED 2026-12-31 (TK-404, log-only tests): -1 collected, -1 on the server (PostgreSQL 16),
 #   tests/test_tk370_pair_writes.py::test_the_same_history_gives_the_same_order_of_changes (that module alone held 82,
 #   holds 81). The other removed ids are in no server-backed module.
-MIN_PG_ALL=3073
-MIN_PG_ON_SERVER=2462
+# RAISED 2027-01-01 (TK-384): 3073 -> 3101 collected with a DSN (3081 on the tree without TK-384, so 8 are drift).
+#   Held a connection: 2462 -> 2482, the change measured on PostgreSQL 16 in the three modules that differ (39 -> 59);
+#   the whole leg was not run, so the 8 drifted ids are not counted in it.
+MIN_PG_ALL=3101
+MIN_PG_ON_SERVER=2482
 
 # Legacy file-carve split. Measured 2026-07-26 (per-file wall clock):
 #   test_conformance_remove.py   80 tests, ~170 s   -> conf-heavy
