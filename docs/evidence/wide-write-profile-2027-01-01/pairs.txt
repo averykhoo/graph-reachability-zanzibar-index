@@ -1,0 +1,24 @@
+== jira
+pairs gained 4771525 inbound rows changed 19381
+  1,579,264   6,368 objects  ticket#level_member.1
+  1,570,002   6,368 objects  ticket#edit_grantee
+  1,555,942   6,368 objects  ticket#can_edit
+     32,539     136 objects  ticket#level_member
+     32,539     136 objects  ticket#can_view
+        248       1 objects  project#browse_named.3
+        248       1 objects  project#create_named.1
+        248       1 objects  project#edit_named.1
+        248       1 objects  project#role_developers
+        247       1 objects  project#edit_named
+subject side: unpack old + unpack new + pack new, once per row: 0.53 s
+object side: 25544 rows, the same: 0.98 s
+== confluence
+pairs gained 585850 inbound rows changed 2889
+    579,704   2,865 objects  page#can_view
+      5,120      20 objects  blogpost#can_view
+        257       1 objects  space#granted_view.0
+        257       1 objects  space#perm_view
+        256       1 objects  space#granted_view
+        256       1 objects  space#can_view_pages
+subject side: unpack old + unpack new + pack new, once per row: 0.06 s
+object side: 3395 rows, the same: 0.07 s
