@@ -34,6 +34,7 @@ from .core import DERIVED_FAMILIES, ReachabilityIndex, _ThreadFlag, one_state, p
 from .invariants import InvariantViolation
 from .models import IndexGeneration, IndexStore, Node, Residue
 from .overlay import Overlay, opened
+from .selfsets import SelfSets
 from zanzibar._autoflush import own_autoflush
 from zanzibar._interrupt import poison_unless_owned
 from zanzibar.bitmap_lookup import (BitmapLookup, Codec, IdSource, LibraryIds, OrdinalScope,
@@ -207,13 +208,13 @@ class WildcardIndex:
         # ``DeltaProcessor`` built over this facade registers itself; otherwise one is
         # built on first need from ``SchemaInfo.compiled``.
         self._self_read_proc: DeltaProcessor | None = None
+        # Only on the private copy ``_read_once`` makes: ``('to', id)`` -> the ids of the usersets
+        # that reach the node.
+        self._reach: dict[tuple[str, int], Collection[int]] | None = None
         # TK-312: the reflexive derived reads in flight, so a data cycle through a
         # positive recursion (page:a parent page:b, page:b parent page:a) re-enters as
         # False instead of recursing without end (the oracle's lowlink guard in miniature).
         self._derived_read_active: set[tuple[str, str, str, str, str, str]] = set()
-        # Only on the private copy ``_read_once`` makes: ``('from', id)`` -> the ids that node
-        # reaches, ``('to', id)`` -> the ids of the usersets that reach it.
-        self._reach: dict[tuple[str, int], Collection[int]] | None = None
         # Inside ``_at_one_moment`` on this thread; shared with the private copies.
         self._guarded = _ThreadFlag()
         # Scalar subqueries that ``_position`` reads too (``Store`` adds its cursor).
@@ -1132,11 +1133,8 @@ class WildcardIndex:
             return False
 
         reach = self._reach
-        if reach is not None and all(
-                ('from', a) in reach or (s_pred != '...' and ('to', b) in reach)
-                for a, b in keys):
-            return any(b in reach['from', a] if ('from', a) in reach else a in reach['to', b]
-                       for a, b in keys)
+        if reach is not None and s_pred != '...' and all(('to', b) in reach for _a, b in keys):
+            return any(a in reach['to', b] for a, b in keys)
 
         m = opened(self.idx.session, self.idx.store_id)
         if m is not None:
@@ -1431,9 +1429,6 @@ class WildcardIndex:
         if (s_type, s_pred) in self.schema_info.leaf_families:
             return result
 
-        if (self._reads_self_relation(s_pred, s_type, s_name)
-                and not self._moved_anywhere(s_pred, s_type)):
-            self._reach = None      # nothing to evaluate on other objects: keep no closure
         if s_name == '*':
             self._collect_reachable(self._w_node(s_type, s_pred, 'any', create=False), result)
         else:
@@ -1456,9 +1451,10 @@ class WildcardIndex:
         out of every declared SEED node (and of a witnessed seed shape's ``w_any``), the
         twin of the read's seed probes. Derived answers: the STORED ones, as for a person
         (TK-356), corrected by ``check`` on the subject's own object, relation by relation,
-        and on every entity of the relations the schema says the self-relation can move
-        elsewhere (``UsersetMoves``). A correction also drops a stored answer that ``check``
-        refuses. Keys with no node go to ``implicit_keys``. ``o_type`` / ``relation`` leave
+        and for the relations the schema says the self-relation can move elsewhere
+        (``UsersetMoves``) as one set each (``SelfSets``), which replaces their stored
+        answers. A correction also drops a stored answer that ``check`` refuses. Keys with
+        no node go to ``implicit_keys``. ``o_type`` / ``relation`` leave
         out every object of another type or relation, before it is read or checked (TK-386);
         with them the caller has already read the stored answers."""
         kind = shape_filter('lookup', o_type, relation)
@@ -1485,14 +1481,48 @@ class WildcardIndex:
         decide = [(s_type, s_name, rel) for t, rel in sorted(self._declared_keys())
                   if t == s_type and wanted(t, rel)]
         far = self._moved_anywhere(s_pred, s_type, o_type, relation)
-        names = {t: self._entity_names(t) for t in sorted({t for t, _rel in far})}
-        decide += [(t, name, rel) for t, rel in far for name in names[t]
-                   if (t, name) != (s_type, s_name)]           # its own: decided already
+        sets = None
+        if far and opened(self.idx.session, self.idx.store_id) is None:
+            sets = SelfSets(self, s_pred, s_type, s_name)
+        elif far:                       # inside a write: key by key, over the rows it holds
+            names = {t: self._entity_names(t) for t in sorted({t for t, _rel in far})}
+            decide += [(t, name, rel) for t, rel in far for name in names[t]
+                       if (t, name) != (s_type, s_name)]       # its own: decided already
         keys = {(t, name, rel) for t, name, rel in decide
                 if self.check(s_pred, s_type, s_name, rel, t, name)}
         refused = [(rel, t, name, '') for t, name, rel in decide if (t, name, rel) not in keys]
         result.node_ids.difference_update(self.idx.resolve_node_ids(refused).values())
+        if sets is not None:            # the set of each relation replaces the stored one
+            session, store = self.idx.session, self.idx.store_id
+            stored = pairreads.families_of(session, store, BitMap(result.node_ids))
+            for t, rel in far:
+                result.node_ids.difference_update(stored.get((t, rel), ()))
+                listed = sets.objects(t, rel)
+                if t == s_type:
+                    listed = listed - {s_name}            # its own: decided already
+                ids, unmade = pairreads.ids_of_names(session, store, listed, t, rel)
+                result.node_ids.update(ids)
+                result.implicit_keys.update((t, name, rel) for name in unmade)
         self._add_keys(result, keys)
+
+    def _self_nodes(self, s_pred: str, s_type: str, s_name: str) -> list[int]:
+        """The ids of the nodes a userset ``T:x#p`` reaches from: its own, its shape's
+        ``w_any``, those of its seed relations, and their ``w_any`` when ``T:x`` is
+        witnessed."""
+        nodes = [self._get_concrete(s_pred, s_type, s_name)]
+        if (s_type, s_pred) in self.schema_info.subject_wildcard_shapes:
+            nodes.append(self._w_node(s_type, s_pred, 'any', create=False))
+        witnessed = None
+        for r1 in sorted(self._seed_index.get((s_type, s_pred), ())):
+            if r1 == s_pred or (s_type, r1) in self.schema_info.leaf_families:
+                continue
+            nodes.append(self._get_concrete(r1, s_type, s_name))
+            if (s_type, r1) in self.schema_info.subject_wildcard_shapes:
+                if witnessed is None:
+                    witnessed = self._entity_has_witness(s_type, s_name)
+                if witnessed:
+                    nodes.append(self._w_node(s_type, r1, 'any', create=False))
+        return [persisted_id(n) for n in nodes if n is not None]
 
     def _declared_keys(self) -> frozenset[tuple[str, str]]:
         """Every declared ``(type, relation)`` (the seed table names each one)."""
@@ -1565,12 +1595,9 @@ class WildcardIndex:
         star = ('any' if s_name == '*' or (s_type, s_pred) in self.schema_info.subject_wildcard_shapes
                 else None)
         itself = self._reads_self_relation(s_pred, s_type, s_name)
-        if itself and not self._moved_anywhere(s_pred, s_type, o_type, relation):
-            self._reach = None
         self._collect_matching((s_type, s_pred, s_name), star, o_type, relation, result,
                                residues=True)
         if itself:
-            self._keep_reach((s_type, s_pred, s_name), star, o_type, relation)
             self._self_lookup(s_pred, s_type, s_name, result, o_type, relation)
         return result
 
@@ -1580,20 +1607,6 @@ class WildcardIndex:
         subject = (node.type, node.predicate, node.name)
         star = node.wildcard or None
         self._collect_matching(subject, star, o_type, relation, result, residues=False)
-        self._keep_reach(subject, star, o_type, relation)
-
-    def _keep_reach(self, subject: tuple[str, str, str], star: str | None,
-                    o_type: str | None, relation: str | None) -> None:
-        """On ``_read_once``'s private copy, when derived objects of the kind are about to be
-        checked one by one: keep who the subject's nodes reach, as ``_collect_reachable``
-        does, so those checks do not each read it. The caller unsets ``_reach`` when there
-        are no such objects."""
-        if self._reach is None:
-            return
-        s_type, s_pred, s_name = subject
-        for node_id, in self.idx.session.execute(
-                self._node_ids_where(s_type, s_pred, s_name, star)).all():
-            self._reach['from', node_id] = self.idx.lookup_reachable(node_id)
 
     def _derived_of(self, o_type: str | None, relation: str | None) -> list[tuple[str, str]]:
         return [(t, p) for t, p in self.schema_info.derived_families
@@ -2180,14 +2193,11 @@ class WildcardIndex:
     def _collect_reachable(self, node: Node | None, result: LookupResult) -> None:
         if node is None:
             return
-        if self._reach is None and opened(self.idx.session, self.idx.store_id) is None:
-            # nothing keeps the ids: read what is listed
+        if opened(self.idx.session, self.idx.store_id) is None:
+            # read what is listed
             self._reached_sets(persisted_id(node), result)
             return
-        reachable = self.idx.lookup_reachable(persisted_id(node))
-        if self._reach is not None:
-            self._reach['from', persisted_id(node)] = reachable
-        self._classify_ids(reachable, result)
+        self._classify_ids(self.idx.lookup_reachable(persisted_id(node)), result)
 
     def _reached_sets(self, node_id: int, result: LookupResult) -> None:
         """``_classify_ids`` of everything the node reaches, leaf families not read at all."""

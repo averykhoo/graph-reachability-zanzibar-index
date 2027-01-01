@@ -91,6 +91,22 @@ def objects_of(session: Session, store_id: str, subject_id: int) -> list[int]:
             for i in _ids_of(pairsets.decode_bits(body, layout), chunk << layout.out_bits)]
 
 
+def objects_of_each(session: Session, store_id: str, subject_ids: Sequence[int]
+                    ) -> dict[int, BitMap]:
+    """``objects_of`` for many subjects, in one statement for ``IDS_PER_STATEMENT`` of them;
+    every subject asked for has an entry."""
+    out = _tables()[0]
+    found: dict[int, BitMap] = {s: BitMap() for s in subject_ids}
+    for i in range(0, len(subject_ids), IDS_PER_STATEMENT):
+        rows = _run(session, store_id,
+                    f'select 0, subject_id, chunk, body from {out} where subject_id in :ids '
+                    f'and {_own(out + ".subject_id")}',
+                    expanding=('ids',), ids=list(subject_ids[i:i + IDS_PER_STATEMENT]))
+        for _, subject_id, chunk, body in rows:
+            _add_bits(found[subject_id], chunk, body)
+    return found
+
+
 def _in_rows(session: Session, store_id: str, object_ids: Sequence[int]
              ) -> Iterator[tuple[int, int, pairsets.InRow]]:
     layout = pairsets.LAYOUT
@@ -177,6 +193,23 @@ def families_of(session: Session, store_id: str, ids: BitMap
                 query, dict(store=store_id, chunks=chunks[i:i + IDS_PER_STATEMENT])):
             _add_bits(found[type_, predicate], chunk, body)
     return {k: v & ids for k, v in found.items()}
+
+
+def of_family(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str
+              ) -> BitMap:
+    """Those of ``ids`` that are concrete ``(type_, predicate)`` nodes: ``families_of`` for one
+    family, reading no other."""
+    out_bits = pairsets.LAYOUT.out_bits
+    chunks = sorted({i >> out_bits for i in ids})
+    found = BitMap()
+    query = text(f'select chunk, body from {_tables()[2]} where store_id = :store and '
+                 'chunk in :chunks and type = :t and predicate = :p'
+                 ).bindparams(bindparam('chunks', expanding=True))
+    for i in range(0, len(chunks), IDS_PER_STATEMENT):
+        for chunk, body in session.execute(query, dict(
+                store=store_id, t=type_, p=predicate, chunks=chunks[i:i + IDS_PER_STATEMENT])):
+            _add_bits(found, chunk, body)
+    return found & ids
 
 
 # --------------------------------------------------------------------------- #
@@ -499,6 +532,24 @@ def is_dense(session: Session, store_id: str, ids: BitMap, type_: str, predicate
         "predicate = :p and type = :t and wildcard = '' limit :n) as x"),
         dict(store=store_id, t=type_, p=predicate, n=3 * len(ids) + 1)
         ).scalar_one() <= 3 * len(ids)
+
+
+def ids_of_names(session: Session, store_id: str, names: set[str], type_: str, predicate: str
+                 ) -> tuple[list[int], set[str]]:
+    """The ids of the concrete ``(type_, predicate)`` nodes with these names, and the names
+    that have no such node: ``names_of`` the other way. Not a statement on pairs."""
+    query = text(f'select id, name from {_NODE_TABLE} where store_id = :store and '
+                 "predicate = :p and type = :t and wildcard = '' and name in :names"
+                 ).bindparams(bindparam('names', expanding=True))
+    ids, left = [], set(names)
+    wanted = sorted(names)
+    for at in range(0, len(wanted), IDS_PER_STATEMENT):
+        for i, name in session.execute(query, dict(
+                store=store_id, t=type_, p=predicate,
+                names=wanted[at:at + IDS_PER_STATEMENT])):
+            ids.append(i)
+            left.discard(name)
+    return ids, left
 
 
 def names_of(session: Session, store_id: str, ids: BitMap, type_: str, predicate: str

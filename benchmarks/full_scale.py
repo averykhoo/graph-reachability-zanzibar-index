@@ -43,6 +43,7 @@ import warnings
 import zlib
 from pathlib import Path
 
+from pyroaring import BitMap
 from sqlalchemy import event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.pool import NullPool
@@ -79,6 +80,8 @@ GROUP_ACTIONS = ('check, group', 'what can X see, group', 'what can X see, group
 READ_ACTIONS = ('check', 'expand', 'who can see Y', 'what can X see', 'what can X see, names', 'what can X see, names of the bitmap', *GROUP_ACTIONS)
 #: The reads that are asked ONCE when slow (all else twice), and whose memory a slow one gives from its timed call.
 LOOKUPS = ('expand', 'who can see Y', 'what can X see', *NAMED, 'what can X see, group', 'what can X see, group, can_view')
+#: The Confluence world alone is asked this one, so it is in none of the lists above; asked once when slow.
+ORGANIZATION = 'what can an organization see'
 #: Seconds between two looks of the server's sampler while a TIMED call runs: every 5 ms it slowed the call itself.
 TIMED_LOOK = 0.05
 #: ``--build-cap`` when it is not given: the graph index's build, and everything else.
@@ -509,6 +512,15 @@ class Engine:
         gc.collect()
         self.store = self.open()
 
+    def organization_sees(self, name: str):
+        """What can every member of an organization see, as one group: ``lookup`` of ``organization:<name>#member``,
+        of every type and relation."""
+        from zanzibar import ExpandResult
+        res = self.store.lookup('member', 'organization', name)
+        got = ExpandResult(keys=frozenset(self.store.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(self.store.excluded_keys(res)))
+        self.session.rollback()
+        return got
+
     def who_can(self, relation: str, o_type: str, name: str, ids=None):
         got = self.store.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids)
         self.session.rollback()
@@ -575,6 +587,12 @@ class SetSide(Engine):
         keep = lambda keys: frozenset(k for k in keys if (k[0], k[2]) == (obj, relation))  # noqa: E731
         return ExpandResult(keys=keep(engine.result_keys(res)), markers=frozenset(m for m in res.markers if m == (obj, relation)),
                             excluded_keys=keep(engine.excluded_keys(res)))
+
+    def organization_sees(self, name):
+        from zanzibar import ExpandResult
+        engine = self.store.engine
+        res = engine.lookup('member', 'organization', name)
+        return ExpandResult(keys=frozenset(engine.result_keys(res)), markers=frozenset(res.markers), excluded_keys=frozenset(engine.excluded_keys(res)))
 
     def who_can(self, relation, o_type, name, ids=None):
         return self.store.engine.lookup_reverse_bitmap(relation, o_type, name, subject_type='user', ids=ids or own_ids())
@@ -722,6 +740,21 @@ def sampled_names(emit, seed: int, op: str, ask: list, prefix: str, count: int, 
     n = count - len(known) if got.covers_all else len(known)
     emit('sampled', op=op, ask=ask, k=k, listed=n, unlisted=count - n, strange=0 if got.covers_all else len(held) - len(known),
          near=[f'{prefix}{i}' for i in close], said={f'{prefix}{i}': listed(i) for i in some})
+
+
+def sampled_organization(emit, seed: int, ask: list, got, prefix: str, obj: str, count: int) -> None:
+    """For ``benchmarks/oracle_referee.py``: the answer to ``ORGANIZATION`` by (type, relation). ``can_view`` of
+    ``obj`` is sampled listed and not, like a person's; of every other relation, listed names only."""
+    listed: dict = {}
+    for t, name, relation in got.keys:
+        listed.setdefault((t, relation), []).append(name)
+    mine = BitMap(OWN + int(x[len(prefix):]) for x in listed.pop((obj, 'can_view'), ()))
+    held = argparse.Namespace(covers_all=False, bitmap=lambda: mine)
+    sampled_names(emit, seed, ORGANIZATION, [*ask, 'can_view', obj, None], prefix, count, held, 50)
+    for (t, relation), names in sorted(listed.items()):
+        r = random.Random(f'{seed} {t} {relation}')
+        emit('sampled', op=ORGANIZATION, ask=[*ask, relation, t, None], k=20, listed=len(names), unlisted=0, strange=0,
+             near=[], said=dict.fromkeys(r.sample(sorted(names), min(20, len(names))), True))
 
 
 # ---------------------------------------------------------------------------
@@ -1018,7 +1051,7 @@ class Stage:
         # A call over ``--slow-s`` makes its class slow: a lookup is then asked once, a check twice. Not the
         # process's very first call, which builds what later calls use.
         over = self.a.slow_s
-        most = 1 if op.startswith(LOOKUPS) else 2
+        most = 1 if op.startswith((*LOOKUPS, ORGANIZATION)) else 2
         enough = f"a call took over {over:g} s, so {'one is' if most == 1 else 'two are'} made at most"
         peaks: list = []                        # (name, size, figures) of the calls of ``memory``
         of = group or (lambda q: '')
@@ -1266,12 +1299,21 @@ class Stage:
             keep()
             who = lambda q: q[1]  # noqa: E731
             kept: dict = {}                     # the timed answers in the app's numbers, for the referees
+            organizations: dict = {}            # and the answers to ORGANIZATION
 
             def see(q, numbers=None):
                 got = e.can_see(q[1], self.obj, numbers)
                 if numbers is not None or self.side is SetSide:
                     kept[q[1]] = got
                 return got
+            if getattr(a, 'world', None) == 'confluence':   # one group as the subject: everybody licensed
+
+                def organization(q):
+                    organizations[q[1]] = e.organization_sees(q[1])
+                    return organizations[q[1]]
+                self.ask(ORGANIZATION, [('organization', 'org1')], organization, expand_answer,
+                         lambda got: len(got.keys), a.lookup_reps, a.call_cap, name=who)
+                keep()
             asked = self.ask('what can X see', people, see, answer_of if self.side is SetSide else bare, size_of,
                              a.lookup_reps, a.call_cap, name=who, memory=memory('what can X see', 'what can X see'), group=sampled)
             keep()
@@ -1307,6 +1349,8 @@ class Stage:
                 some = rnd.sample(range(qs['objects']), min(50, qs['objects'])) + rnd.sample(allowed, min(50, len(allowed)))
                 self.expect([OWN + i in got for i in some] == [e.check('...', 'user', user, 'can_view', self.obj, f'{self.prefix}{i}') for i in some],
                             'check and "what can X see" disagree', user=user)
+            for name, got in organizations.items():
+                sampled_organization(self.emit, a.seed, ['member', 'organization', name], got, self.prefix, self.obj, qs['objects'])
             self.at('referee ghost0')
             nobody = e.can_see('ghost0', self.obj, ids).bitmap()
             refereed = 1                        # lookups made again here: the nobody

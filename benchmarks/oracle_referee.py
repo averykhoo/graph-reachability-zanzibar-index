@@ -29,6 +29,8 @@ RIGHT, ALLOW, DENY, NOT = 'right', 'WRONG ALLOW', 'WRONG DENY', 'not refereed'
 WORLD_OPTIONS = ('world', 'profile', 'scale', 'seed', 'group_depth', 'users', 'restricted_share', 'overlap', 'issue_mult')
 #: Reads whose record is a digest of the whole answer; their names are judged only through ``sampled`` lines.
 LOOKUPS = ('who can see Y', 'what can X see')
+#: ``full_scale.ORGANIZATION``, asked in Confluence only: judged as ``LOOKUPS`` are, and no kind every cell answers.
+ORGANIZATION = 'what can an organization see'
 #: The record fields that name a cell (``full_scale.Cell``).
 CELL = ('site', 'profile', 'scale', 'share', 'users', 'seed', 'engine', 'db')
 #: Every cell answers each of these; a run in which one was never judged is not a pass.
@@ -253,9 +255,9 @@ def claims(recs: list, plans: list | None, gaps: list | None = None) -> tuple[li
                     cut[r['kind']] = r['stopped']
         elif op.startswith('delete: '):
             removed[r['kind']] = r.get('count', 0)          # its answers are those of its ``insert: ``
-        elif op.startswith(('expand', *LOOKUPS)):
+        elif op.startswith(('expand', *LOOKUPS, ORGANIZATION)):
             read = next(x for x in ('expand', 'who can see Y', 'what can X see, group, can_view',
-                                    'what can X see, group', 'what can X see') if op.startswith(x))
+                                    'what can X see, group', 'what can X see', ORGANIZATION) if op.startswith(x))
             for name in r.get('answers') or {}:
                 if read == 'expand':
                     skipped.append(('expand', name, 'the record holds a digest of the answer only'))

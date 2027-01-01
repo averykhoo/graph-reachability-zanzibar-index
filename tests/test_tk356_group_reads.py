@@ -714,10 +714,11 @@ _PROBE = re.compile(r'from zanzibar_reach_out_v2 where subject_id = (\?|%\(\w+\)
 
 
 def test_a_moved_key_is_evaluated_and_reads_the_closure_once(engine):
-    """A cross shape's lookup checks every object of a moved relation, but reads who the group's
-    node reaches once.
+    """A cross shape's lookup lists every object of a moved relation without a ``check`` of
+    each: not one probe of one pair is sent.
 
-    Sabotage (2026-12-29): ``_keep_reach`` does nothing -- red, ``assert not [...]``, 40 probes."""
+    Sabotage (2026-12-31): the moved relations listed by one ``check`` per object again --
+    red, ``assert not [...]``."""
     with Session(engine) as s:
         tuples = [NESTED, T('member', 'group', '1', 'viewer', 'doc', 'd0'),
                   *(T('member', 'group', '2', 'viewer', 'doc', f'd{n}') for n in range(40))]

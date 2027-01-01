@@ -1568,10 +1568,14 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   read the rows those checks share once per lookup, on a private copy of the index
   (`src/zanzibar/graphindex/wildcard.py::WildcardIndex._read_once`). Since `TK-356` (2026-12-27)
   they decide far fewer: the stored answer is listed, and `check` corrects it only on
-  `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object and the moved
-  keys (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
+  `::WildcardIndex._usersets_to_decide` (reverse) and on the subject's own object
+  (`::WildcardIndex._self_lookup`); §7.5 item 5. The usersets to decide in reverse are those
   a walk of the object's plan finds (`::WildcardIndex._userset_candidates`, closure rows from
-  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The plan evaluation
+  `src/zanzibar/graphindex/core.py::ReachabilityIndex._usersets_reaching`). The forward lookup of a moved relation is not a
+  `check` per object since `TK-384` (2026-12-31): the compiled plan is applied to sets of names
+  (`src/zanzibar/graphindex/selfsets.py::SelfSets.objects`), its leaf rules those of
+  `src/zanzibar/graphindex/processor.py::_EvalContext`; also unmodelled, tested against the oracle
+  (`tests/test_tk384_self_sets.py`). The plan evaluation
   and the probes are the same code. That a kept row equals the row a second read
   would give rests on no commit in between, which `src/zanzibar/graphindex/wildcard.py::WildcardIndex._position` tests before and
   after; it is argued, not modeled. Since `TK-380` / `TK-387` no attempt is returned untested: every
@@ -1585,7 +1589,7 @@ auditor must know the pin is a Python↔Python differential, not a Lean twin.
   **`TK-381` (2026-12-27):** what can X see reads only what can grant.
   `src/zanzibar/graphindex/wildcard.py::WildcardIndex._reached_sets` (through
   `src/zanzibar/graphindex/pairreads.py::reached`) lists what `_collect_reachable` lists, without
-  loading nodes or reading leaf families, when nothing keeps the ids; the residue memberships of
+  loading nodes or reading leaf families, outside a write (inside one the ids are read and classified); the residue memberships of
   the subject are read from the reverse sets (`src/zanzibar/graphindex/pairreads.py::residue_grants`,
   `TK-382` below), and `lookup_bitmap` numbers node ids through
   `src/zanzibar/graphindex/id_map.py::numbers_of`. Unmodeled, as the rest of this entry. Compared
