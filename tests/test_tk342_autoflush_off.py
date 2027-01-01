@@ -714,7 +714,8 @@ UNDECORATED = {
     'graphindex.overlay': {MEMORY: 'opened refuse_open rows_changed', 'flushes first': 'write_call'},
     'graphindex.pairaudit': {READS: 'audited_pairs check_residue_sets'},
     'graphindex.pairreads': {
-        READS: 'has objects_of subjects_of direct_subjects_of direct_count userset_candidates '
+        READS: 'has objects_of objects_of_each subjects_of direct_subjects_of direct_count '
+               'userset_candidates of_family ids_of_names '
                'families_of forward reached reached_of reverse is_dense names_of residue_grants'},
     'graphindex.residuesets': {
         READS: 'objects_naming recorders',
@@ -739,6 +740,8 @@ UNDECORATED = {
         MEMORY: '__init__',
         READS: 'residue_stars derived_check member_check member_stars '
                'stored_userset_subjects tupleset_parents tupleset_star_types'},
+    # ``_self_lookup`` makes one only outside a write call
+    'graphindex.selfsets.SelfSets': {MEMORY: '__init__', READS: 'objects'},
     'graphindex.wildcard.WildcardIndex': {
         MEMORY: '__init__ processor_writes',
         READS: 'check check_many filter_result lookup lookup_reverse lookup_bitmap '
